@@ -11,6 +11,13 @@ use core::fmt::Write as _;
 
 use crate::{BASE_URL, settings, watermark};
 
+// The rules that decide how a line reads as Markdown live at the bottom of this
+// file: `dialogue_line` keeps a dialogue's opening quote, `dialogue_marks` turns
+// a leading run of signs into one em dash, `wrapped_text` keeps only the prose of
+// a line walled in by signs. None of them reads a credit, so none belongs in
+// `watermark.rs`; `watermark::clean_line` still calls them, because `strip`
+// consumes the leading sign run before a sentence is assembled.
+
 // Names the parser is allowed to read as markup. Any other `<` opens prose: the
 // parser would take `<Maddened Enlightenment>` for a tag with an attribute and
 // the words would be gone before conversion starts, so they are escaped first.
