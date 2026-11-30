@@ -652,7 +652,13 @@ fn wrapped_text(line: &str, mark_end: usize) -> Option<String> {
 		return None;
 	}
 	let inner = line[mark_end..close_start].trim();
-	(!inner.is_empty()).then(|| String::from(inner))
+	// The spaces past the closing sign are outside the wrapping: they are the
+	// Markdown hard break, and dropping them joins the line to the next one.
+	(!inner.is_empty()).then(|| {
+		let mut out = String::from(inner);
+		out.push_str(&line[trimmed.len()..]);
+		out
+	})
 }
 
 /// The leading run of signs becomes an em dash, and a line that opens and
@@ -703,8 +709,21 @@ pub(crate) fn dialogue_marks(line: &str) -> String {
 }
 
 fn dialogue_lines(text: &str) -> String {
+	let mut fenced = false;
 	text.lines()
-		.map(dialogue_marks)
+		.map(|line| {
+			// A fenced block is content: the fence toggles it, and the lines
+			// inside are read exactly as their author wrote them.
+			if line.trim_start().starts_with("```") {
+				fenced = !fenced;
+				return line.into();
+			}
+			if fenced {
+				line.into()
+			} else {
+				dialogue_marks(line)
+			}
+		})
 		.collect::<Vec<String>>()
 		.join("\n")
 }
@@ -747,4 +766,29 @@ pub fn to_markdown(input: &str) -> String {
 		text
 	};
 	dialogue_lines(&text).trim().into()
+}
+
+#[cfg(test)]
+mod tests {
+	use aidoku_test::aidoku_test;
+
+	/// The two trailing spaces of a Markdown hard break sit outside the
+	/// wrapping signs; a pass that removes the signs must not remove them.
+	/// An asterisk is Basic Latin prose, not a sign, so `*Hello*` is left
+	/// whole by the same rule.
+	#[aidoku_test]
+	fn a_wrapped_line_keeps_its_hard_break() {
+		assert_eq!(super::dialogue_marks("\u{276f}Hello\u{276f}  "), "Hello  ");
+		assert_eq!(super::dialogue_marks("*Hello*  "), "*Hello*  ");
+	}
+
+	/// A fenced code block is content, not dialogue: its lines are read
+	/// exactly as their author wrote them, signs included.
+	#[aidoku_test]
+	fn fenced_code_is_not_rewritten() {
+		let out = super::to_markdown("<pre>* hello</pre>");
+		assert!(out.contains("* hello"), "got: {out:?}");
+		let out = super::to_markdown("<pre>\u{276f} hello</pre>");
+		assert!(out.contains("\u{276f} hello"), "got: {out:?}");
+	}
 }
