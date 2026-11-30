@@ -497,16 +497,17 @@ fn has_domain(sentence: &str) -> bool {
 				// The tail carries the extension. Three letters make it one, and a
 				// shorter one only counts when it ends the sentence there: a file
 				// name like `focusboost.sh:` is followed by more of the sentence.
-				// A URL closes its path with a slash before the sentence ends, and
-				// the credit styles its own letters, so a look-alike after the
-				// extension does not reopen the sentence either.
+				// A slash right after the extension is a URL path
+				// (`freweovel.co/chapter-1.`), which names a domain before the
+				// file-name guard is asked; the credit styles its own letters, so
+				// a look-alike after the extension does not reopen the sentence
+				// either.
 				let rest = &chars[at + 1 + tail..];
-				let rest = rest.strip_prefix(&['/']).unwrap_or(rest);
 				tail > 1
-					&& tail < head && (tail > 2
-					|| rest
-						.iter()
-						.all(|ch| SENTENCE_ENDS.contains(ch) || is_foreign(*ch)))
+					&& tail < head && (rest.first() == Some(&'/')
+					|| tail > 2 || rest
+					.iter()
+					.all(|ch| SENTENCE_ENDS.contains(ch) || is_foreign(*ch)))
 			}
 	})
 }
@@ -819,6 +820,14 @@ mod tests {
 	#[aidoku_test]
 	fn a_url_path_slash_does_not_hide_the_domain() {
 		let cleaned = super::strip("Read more at https://freweovel.co/.");
+		assert_eq!(cleaned, "");
+	}
+
+	/// A URL path may end in a dot that is not the extension: the guard has to
+	/// read the address before it reads the file name.
+	#[aidoku_test]
+	fn a_url_path_does_not_hide_the_domain() {
+		let cleaned = super::strip("Read more at https://freweovel.co/chapter-1.");
 		assert_eq!(cleaned, "");
 	}
 }
