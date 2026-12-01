@@ -339,41 +339,22 @@ fn without_dead_pairs(line: &str) -> String {
 	text.into_iter().collect()
 }
 
-/// True when the sentence carries a domain-shaped token: a dot, a letter, a
-/// digit or a hyphen before it, and at least two lowercase letters after it,
-/// fewer than the label carries before the dot.
+/// True when the sentence carries a domain-shaped token: a dot preceded by a
+/// domain character, and followed by at least three alphanumeric characters
+/// whose first one is lowercase. An uppercase letter after the dot begins a
+/// sentence (`offer.His`), it does not extend a name.
 fn has_domain(sentence: &str) -> bool {
 	let chars: Vec<char> = sentence.chars().collect();
 	(0..chars.len()).any(|at| {
 		chars[at] == '.'
-			&& at > 0 && is_prose_char(chars[at - 1])
-			&& is_domain_char(chars[at - 1])
-			&& {
-				let tail = chars
-					.iter()
-					.skip(at + 1)
-					.take_while(|ch| ch.is_ascii_lowercase())
-					.count();
-				let head = chars[..at]
-					.iter()
-					.rev()
-					.take_while(|ch| is_domain_char(**ch))
-					.count();
-				// The tail carries the extension. Three letters make it one, and a
-				// shorter one only counts when it ends the sentence there: a file
-				// name like `focusboost.sh:` is followed by more of the sentence.
-				// A slash right after the extension is a URL path
-				// (`freweovel.co/chapter-1.`), which names a domain before the
-				// file-name guard is asked; the credit styles its own letters, so
-				// a look-alike after the extension does not reopen the sentence
-				// either.
-				let rest = &chars[at + 1 + tail..];
-				tail > 1
-					&& tail < head && (rest.first() == Some(&'/')
-					|| tail > 2 || rest
-					.iter()
-					.all(|ch| SENTENCE_ENDS.contains(ch) || is_foreign(*ch)))
-			}
+			&& at > 0 && is_domain_char(chars[at - 1])
+			&& chars
+				.get(at + 1)
+				.is_some_and(|ch| ch.is_alphabetic() && ch.is_lowercase())
+			&& chars[at + 2..]
+				.iter()
+				.take_while(|ch| ch.is_alphanumeric())
+				.count() >= 2
 	})
 }
 
@@ -671,28 +652,45 @@ mod tests {
 		assert_eq!(cleaned, "it wasn't normal");
 	}
 
-	/// The credit styles the letters of its own extension, so a two-letter
-	/// extension still names a domain when a look-alike follows it.
+	/// The credit styles the letters of its own extension: a look-alike is
+	/// alphanumeric all the same, so the extension still names a domain.
 	#[aidoku_test]
 	fn a_styled_extension_still_names_a_domain() {
 		let cleaned = super::strip("The source of this c\u{1d4f8}ntent is freweovel.co\u{271}.");
 		assert_eq!(cleaned, "");
 	}
 
-	/// A URL closes its path with a slash, which is not the sentence end the
-	/// file-name guard waits for; the address is still a domain, unlike the
-	/// colon that makes `focusboost.sh:` a line of the story.
+	/// An extension names a domain from three letters on, anywhere in a line
+	/// of the story.
 	#[aidoku_test]
-	fn a_url_path_slash_does_not_hide_the_domain() {
-		let cleaned = super::strip("Read more at https://freweovel.co/.");
+	fn a_three_letter_extension_is_a_domain() {
+		let cleaned = super::strip("See novel-fire.xyz for more.");
 		assert_eq!(cleaned, "");
 	}
 
-	/// A URL path may end in a dot that is not the extension: the guard has to
-	/// read the address before it reads the file name.
+	/// The label may end on a letter the prose blocks do not hold: the dot
+	/// still opens the extension.
 	#[aidoku_test]
-	fn a_url_path_does_not_hide_the_domain() {
-		let cleaned = super::strip("Read more at https://freweovel.co/chapter-1.");
+	fn a_label_ending_in_a_foreign_letter_is_a_domain() {
+		let cleaned = super::strip(
+			"Follow curr\u{1d4b6}nt nov\u{1d4b6}ls on f\u{027e}ewe\u{0251}n\u{04b3}ve\u{026d}.com.",
+		);
+		assert_eq!(cleaned, "");
+	}
+
+	/// A dot followed by a capital begins a sentence; it does not extend the
+	/// word before it into a name.
+	#[aidoku_test]
+	fn a_capital_after_a_period_is_not_a_domain() {
+		let line = "he was in a rush and had no idea of the implications of the offer.His gut told him not to go";
+		assert_eq!(super::strip(line), line);
+	}
+
+	/// The parentheses around one letter of the label do not hide the
+	/// extension that follows it.
+	#[aidoku_test]
+	fn a_parenthesized_label_still_carries_its_extension() {
+		let cleaned = super::strip("This chapter is updated by fr(e)ew\u{1d4b6}bn(o)vel.com");
 		assert_eq!(cleaned, "");
 	}
 }
