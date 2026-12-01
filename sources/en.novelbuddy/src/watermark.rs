@@ -618,9 +618,10 @@ fn clean_line(line: &str) -> Option<String> {
 /// Takes one block, not a document: the caller already split the text.
 /// The parentheses around one letter or the dot of a word are the site
 /// dodging the filter. The word is kept and the parentheses go, so the
-/// address after them can be read as a name. A parenthesis with a space or
-/// punctuation beside it is not inside a word, and a digit in parentheses is
-/// a chapter number: both stay.
+/// address after them can be read as a name - a wrap on the label's last
+/// letter sits against the dot and still goes. A parenthesis beside a
+/// space is not inside a word, and a digit in parentheses is a chapter
+/// number: both stay.
 fn unwrap_parens(text: &str) -> String {
 	let chars: Vec<char> = text.chars().collect();
 	let mut out = String::default();
@@ -630,7 +631,7 @@ fn unwrap_parens(text: &str) -> String {
 			&& chars.get(at + 2) == Some(&')')
 			&& (chars[at + 1].is_alphabetic() || chars[at + 1] == '.')
 			&& (at == 0 || chars[at - 1].is_alphabetic())
-			&& (at + 3 >= chars.len() || chars[at + 3].is_alphabetic())
+			&& (at + 3 >= chars.len() || chars[at + 3].is_alphabetic() || chars[at + 3] == '.')
 			&& (at > 0 || at + 3 < chars.len());
 		if wraps {
 			out.push(chars[at + 1]);
@@ -742,6 +743,14 @@ mod tests {
 	#[aidoku_test]
 	fn a_square_bracketed_word_still_goes() {
 		let cleaned = super::strip("The source is fr[e]webnovel.");
+		assert_eq!(cleaned, "");
+	}
+
+	/// A wrap on the label's last letter sits between the word and the dot:
+	/// the parentheses go all the same, and the address after them opens.
+	#[aidoku_test]
+	fn a_wrap_before_the_dot_still_leaves_an_address() {
+		let cleaned = super::strip("This chapter is updat\u{1d4b6}d by fre(e)webnov(l).com");
 		assert_eq!(cleaned, "");
 	}
 }
