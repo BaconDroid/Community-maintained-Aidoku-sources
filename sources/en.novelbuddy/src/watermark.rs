@@ -341,10 +341,15 @@ fn without_dead_pairs(line: &str) -> String {
 
 /// True when the sentence carries a domain-shaped token: a dot preceded by a
 /// domain character, and followed by at least three alphanumeric characters
-/// whose first one is lowercase. An uppercase letter after the dot begins a
-/// sentence (`offer.His`), it does not extend a name.
+/// whose first one is lowercase. The parentheses of a broken word are
+/// invisible here: the rule reads through them and the text keeps them. An
+/// uppercase letter after the dot begins a sentence (`offer.His`), it does
+/// not extend a name.
 fn has_domain(sentence: &str) -> bool {
-	let chars: Vec<char> = sentence.chars().collect();
+	let chars: Vec<char> = sentence
+		.chars()
+		.filter(|ch| !matches!(ch, '(' | ')'))
+		.collect();
 	(0..chars.len()).any(|at| {
 		chars[at] == '.'
 			&& at > 0 && is_domain_char(chars[at - 1])
@@ -616,39 +621,10 @@ fn clean_line(line: &str) -> Option<String> {
 }
 
 /// Takes one block, not a document: the caller already split the text.
-/// The parentheses around one letter or the dot of a word are the site
-/// dodging the filter. The word is kept and the parentheses go, so the
-/// address after them can be read as a name - a wrap on the label's last
-/// letter sits against the dot and still goes. A parenthesis beside a
-/// space is not inside a word, and a digit in parentheses is a chapter
-/// number: both stay.
-fn unwrap_parens(text: &str) -> String {
-	let chars: Vec<char> = text.chars().collect();
-	let mut out = String::default();
-	let mut at = 0;
-	while at < chars.len() {
-		let wraps = chars[at] == '('
-			&& chars.get(at + 2) == Some(&')')
-			&& (chars[at + 1].is_alphabetic() || chars[at + 1] == '.')
-			&& (at == 0 || chars[at - 1].is_alphabetic())
-			&& (at + 3 >= chars.len() || chars[at + 3].is_alphabetic() || chars[at + 3] == '.')
-			&& (at > 0 || at + 3 < chars.len());
-		if wraps {
-			out.push(chars[at + 1]);
-			at += 3;
-		} else {
-			out.push(chars[at]);
-			at += 1;
-		}
-	}
-	out
-}
-
 pub(crate) fn strip(block: &str) -> String {
 	let mut kept: Vec<String> = Vec::new();
 	for line in block.trim().lines() {
-		let line = unwrap_parens(line);
-		if let Some(cleaned) = clean_line(&strip_injected(&line)) {
+		if let Some(cleaned) = clean_line(&strip_injected(line)) {
 			kept.push(cleaned);
 		}
 	}
@@ -723,12 +699,28 @@ mod tests {
 		assert_eq!(cleaned, "");
 	}
 
-	/// The word a parenthesis broke is kept; only the parentheses go, so a
-	/// name without an address reads as the prose around it.
+	/// The word a parenthesis broke takes its whole sentence; the parentheses
+	/// themselves are prose and stay in the text.
 	#[aidoku_test]
-	fn a_broken_word_keeps_its_shape_without_the_parentheses() {
+	fn a_broken_word_takes_the_sentence() {
 		let cleaned = super::strip("The source of this content is fre(e)webnovel");
-		assert_eq!(cleaned, "The source of this content is freewebnovel");
+		assert_eq!(cleaned, "");
+	}
+
+	/// A parenthesis that holds no broken word is prose: the line comes back
+	/// with it.
+	#[aidoku_test]
+	fn an_innocent_parenthesis_stays() {
+		let line = "He said (hello there) softly";
+		assert_eq!(super::strip(line), line);
+	}
+
+	/// A sequence of words in parentheses takes its sentence when one of the
+	/// words inside is broken.
+	#[aidoku_test]
+	fn a_parenthesized_sequence_with_a_broken_word_takes_the_sentence() {
+		let cleaned = super::strip("The site posted (read fre(e)webnovel here) daily");
+		assert_eq!(cleaned, "");
 	}
 
 	/// A dot the site wrapped in parentheses still opens the extension.
