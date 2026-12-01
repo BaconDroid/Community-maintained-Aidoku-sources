@@ -13,9 +13,9 @@
 //!    starts on a letter outside any word with a separator after it, and reads
 //!    letter by letter from there: never two letters together, one gap width
 //!    through the whole run - all blank or all not -, no bracket inside it,
-//!    and four letters at the least. It only counts with a mark on each side;
-//!    the gap it leaves snaps to one space or a step of four, so indentation
-//!    keeps its rung;
+//!    and four letters and four separators at the least. It only counts with
+//!    a mark on each side; the gap it leaves snaps to one space or a step of
+//!    four, so indentation keeps its rung;
 //! 2. `clean_line` decides each sentence on its own: a site name takes the
 //!    sentence and plain prose stays. A site name is a dot preceded by a label
 //!    of at least three domain characters and followed by at least three
@@ -71,6 +71,7 @@ const PAIRS: &[(char, char)] = &[
 ];
 
 const SPELLED_MIN_LETTERS: usize = 4;
+const SPELLED_MIN_SEPARATORS: usize = 4;
 
 const QUOTES: &[char] = &[
 	'"', '\'', '\u{201C}', '\u{201D}', '\u{2018}', '\u{2019}', '\u{AB}', '\u{BB}', '\u{2039}',
@@ -185,7 +186,11 @@ fn spelled_run(text: &[char], start: usize) -> Option<usize> {
 		at += 1;
 		end = at;
 	}
-	(letters >= SPELLED_MIN_LETTERS).then_some(end)
+	let separators = text[start..end]
+		.iter()
+		.filter(|ch| !ch.is_alphanumeric())
+		.count();
+	(letters >= SPELLED_MIN_LETTERS && separators >= SPELLED_MIN_SEPARATORS).then_some(end)
 }
 
 /// The marks a credit left on one side, past the spaces that touch it.
@@ -842,5 +847,13 @@ mod tests {
 	fn a_url_inside_a_group_takes_the_group() {
 		let cleaned = super::strip("He said (read freewebnovel.com now) loudly");
 		assert_eq!(cleaned, "He said loudly");
+	}
+
+	/// The floor is four on each side: three letters with three separators
+	/// is not a spelling.
+	#[aidoku_test]
+	fn three_letters_with_three_separators_stay() {
+		let line = "He kept [f-r-e-e] as is";
+		assert_eq!(super::strip(line), line);
 	}
 }
