@@ -16,16 +16,21 @@
 //! 3. `sentences` cuts what is left into sentences, so a credit can go without
 //!    the sentence beside it;
 //! 4. `clean_line` decides each sentence on its own: a site name takes the
-//!    sentence, plain prose stays, and a credit is cleaned word by word;
+//!    sentence, plain prose stays, and a credit is cleaned word by word.
+//!    A site name is a dot preceded by a domain character and followed by
+//!    at least three alphanumeric characters whose first one is lowercase,
+//!    read through the parentheses of a broken word: the text keeps them,
+//!    and a broken word takes its whole sentence;
 //! 5. `strip` glues the kept sentences back together.
 //!
 //! The sign walls and the dialogue marks are decided line by line in
 //! `markdown.rs`, after this pass has run.
 //!
-//! Two constraints come from the corpus and look like bugs otherwise. A domain
-//! names its extension in full, so `focusboost.sh:` in a script log stays a
-//! line of the story; and the extension of a real credit is styled like the
-//! rest of it, so a look-alike there still counts as a letter.
+//! Two constraints come from the corpus and look like bugs otherwise. An
+//! extension of two characters is a file name in the corpus, so
+//! `focusboost.sh:` in a script log stays a line of the story and three
+//! characters set the threshold; and the credit styles its own letters, so
+//! a look-alike in the extension counts as one and still names the address.
 //!
 //! This file is copied byte for byte into the other source: change one copy,
 //! copy it over, and check the two still match.
