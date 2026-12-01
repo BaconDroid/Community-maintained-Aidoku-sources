@@ -32,9 +32,13 @@
 
 use aidoku::alloc::{String, Vec};
 
+/// The blocks a book is written in: the credit styles its words with letters
+/// from other scripts, but the site censors its own prose with Latin
+/// look-alikes, and those belong to the text.
 const PROSE_BLOCKS: &[(char, char)] = &[
 	('\u{0000}', '\u{007F}'), // Basic Latin
 	('\u{0080}', '\u{00FF}'), // Latin-1 Supplement
+	('\u{0100}', '\u{024F}'), // Latin Extended-A and B
 	('\u{2000}', '\u{206F}'), // General Punctuation
 ];
 
@@ -94,8 +98,8 @@ fn is_foreign(ch: char) -> bool {
 
 /// True when the word carries anything the prose blocks do not hold: a sign or
 /// a letter from another script.
-fn is_noisy(word: &str) -> bool {
-	word.chars().any(|ch| !is_prose_char(ch))
+fn is_noisy(text: impl IntoIterator<Item = char>) -> bool {
+	text.into_iter().any(|ch| !is_prose_char(ch))
 }
 
 fn is_separator(ch: char) -> bool {
@@ -119,6 +123,11 @@ fn spelled_run(text: &[char], start: usize) -> Option<usize> {
 		return None;
 	}
 	if start > 0 && text[start - 1].is_alphanumeric() {
+		return None;
+	}
+	// An apostrophe belongs to the word it follows, so the run must not start
+	// inside a contraction.
+	if start > 1 && is_quote(text[start - 1]) && text[start - 2].is_alphabetic() {
 		return None;
 	}
 	if !is_separator(*text.get(start + 1)?) {
@@ -209,6 +218,7 @@ fn strip_injected(markdown: &str) -> String {
 		while text.get(span + right + after) == Some(&' ') {
 			after += 1;
 		}
+		let resume = span + right + after;
 		let trailing = output.chars().rev().take_while(|ch| *ch == ' ').count();
 		let gap = trailing + after;
 		// Snap the gap around an injection down to its nearest bound: one space,
@@ -217,15 +227,12 @@ fn strip_injected(markdown: &str) -> String {
 		while output.ends_with(' ') {
 			output.pop();
 		}
-		if text
-			.get(span + right + after)
-			.is_some_and(|ch| !ch.is_whitespace())
-		{
+		if text.get(resume).is_some_and(|ch| !ch.is_whitespace()) {
 			for _ in 0..bound {
 				output.push(' ');
 			}
 		}
-		index = span + right + after;
+		index = resume;
 	}
 	output
 }
@@ -261,10 +268,10 @@ fn trim_noisy_walls(sentence: &str) -> Vec<&str> {
 	let words: Vec<&str> = sentence.split_whitespace().collect();
 	let mut start = 0;
 	let mut end = words.len();
-	while start < end && is_noisy(words[start]) {
+	while start < end && is_noisy(words[start].chars()) {
 		start += 1;
 	}
-	while end > start && is_noisy(words[end - 1]) {
+	while end > start && is_noisy(words[end - 1].chars()) {
 		end -= 1;
 	}
 	words[start..end].to_vec()
@@ -297,20 +304,17 @@ fn without_dead_pairs(line: &str) -> String {
 		let mut changed = false;
 		for (open, close_at) in pairs {
 			let content = &text[open + 1..close_at];
-			let foreign = content.iter().any(|ch| !is_prose_char(*ch));
+			let foreign = is_noisy(content.iter().copied());
 			// An empty pair is prose the site left behind, as in `Your
 			// Contribution: <>`: no letter of a credit is in it.
-			if !foreign {
-				continue;
-			}
-			if content.len() <= 1 {
+			if content.len() <= 1 || !foreign {
 				continue;
 			}
 			let inner: String = content.iter().collect();
 			let mut kept: Vec<String> = Vec::new();
 			for sentence in sentences(&inner) {
 				let words = trim_noisy_walls(&sentence);
-				if words.is_empty() || words.iter().any(|word| is_noisy(word)) {
+				if words.is_empty() || words.iter().any(|word| is_noisy(word.chars())) {
 					continue;
 				}
 				kept.push(words.join(" "));
@@ -355,7 +359,20 @@ fn has_domain(sentence: &str) -> bool {
 					.rev()
 					.take_while(|ch| is_domain_char(**ch))
 					.count();
-				tail > 1 && tail < head
+				// The tail carries the extension. Three letters make it one, and a
+				// shorter one only counts when it ends the sentence there: a file
+				// name like `focusboost.sh:` is followed by more of the sentence.
+				// A slash right after the extension is a URL path
+				// (`freweovel.co/chapter-1.`), which names a domain before the
+				// file-name guard is asked; the credit styles its own letters, so
+				// a look-alike after the extension does not reopen the sentence
+				// either.
+				let rest = &chars[at + 1 + tail..];
+				tail > 1
+					&& tail < head && (rest.first() == Some(&'/')
+					|| tail > 2 || rest
+					.iter()
+					.all(|ch| SENTENCE_ENDS.contains(ch) || is_foreign(*ch)))
 			}
 	})
 }
@@ -418,9 +435,11 @@ fn touching_bracket(chars: &[char]) -> Option<(usize, usize)> {
 		while probe < chars.len() && (chars[probe].is_whitespace() || is_sign(chars[probe])) {
 			probe += 1;
 		}
+		// The scan stops at the end of the line: a bracket that is never closed
+		// answers "no pair" instead of running past the slice.
 		if let Some(open) = chars.get(probe).copied()
 			&& let Some(close) = bracket_close(open)
-			&& let Some(end) = matching_pair_index(chars, probe.., open, close)
+			&& let Some(end) = matching_pair_index(chars, probe..chars.len(), open, close)
 		{
 			return Some((probe, end + 1));
 		}
@@ -512,9 +531,7 @@ fn is_sentence_punctuation(ch: char) -> bool {
 /// `***`, or a mark still holding the sentence's punctuation, as `#.` does.
 /// A bare `,` or `.` is the sentence's, not the credit's.
 fn is_mark_token(word: &str) -> bool {
-	!word.is_empty()
-		&& word.chars().all(|ch| !ch.is_alphanumeric())
-		&& word.chars().any(is_credit_mark)
+	word.chars().all(|ch| !ch.is_alphanumeric()) && word.chars().any(is_credit_mark)
 }
 
 fn clean_credit_sentence(text: &str) -> Option<String> {
@@ -575,7 +592,7 @@ fn clean_credit_sentence(text: &str) -> Option<String> {
 /// and at least one neighbour exists. A digit or a space beside it is a stat line
 /// or a detached parenthesis, not a domain broken up to dodge filters.
 fn bracket_inside_word(chars: &[char], at: usize, close: char) -> bool {
-	if chars.get(at + 1).is_none() || chars.get(at + 2) != Some(&close) {
+	if chars.get(at + 2) != Some(&close) {
 		return false;
 	}
 	let left = at.checked_sub(1).and_then(|index| chars.get(index));
@@ -608,7 +625,7 @@ fn clean_line(line: &str) -> Option<String> {
 		if has_domain(sentence) || has_broken_word(sentence) {
 			continue;
 		}
-		if sentence.find(|ch| !is_prose_char(ch)).is_none() {
+		if !is_noisy(sentence.chars()) {
 			parts.push(sentence.into());
 		} else if let Some(cleaned) = clean_credit_sentence(sentence) {
 			parts.push(cleaned);
@@ -626,4 +643,56 @@ pub(crate) fn strip(block: &str) -> String {
 		}
 	}
 	kept.join("\n").trim_end().into()
+}
+
+#[cfg(test)]
+mod tests {
+	use aidoku_test::aidoku_test;
+
+	#[aidoku_test]
+	fn an_unclosed_bracket_after_a_credit_does_not_panic() {
+		let cleaned = super::strip("\u{444} (");
+		assert!(!cleaned.contains('\u{444}'));
+	}
+
+	/// A file name is not a domain: `focusboost.sh: 600 points shifted` is a
+	/// line of a script log, and the sentence around it is the story.
+	#[aidoku_test]
+	fn a_file_name_is_not_a_domain() {
+		let cleaned = super::strip("focusboost.sh: 600 points shifted to Focus");
+		assert_eq!(cleaned, "focusboost.sh: 600 points shifted to Focus");
+	}
+
+	/// The apostrophe of a contraction belongs to the word: the spelled credit
+	/// that follows it must not swallow it.
+	#[aidoku_test]
+	fn a_contraction_keeps_its_apostrophe() {
+		let cleaned = super::strip("it wasn't \u{b0}* N  v  l  i  g  h  t *\u{b0} normal");
+		assert_eq!(cleaned, "it wasn't normal");
+	}
+
+	/// The credit styles the letters of its own extension, so a two-letter
+	/// extension still names a domain when a look-alike follows it.
+	#[aidoku_test]
+	fn a_styled_extension_still_names_a_domain() {
+		let cleaned = super::strip("The source of this c\u{1d4f8}ntent is freweovel.co\u{271}.");
+		assert_eq!(cleaned, "");
+	}
+
+	/// A URL closes its path with a slash, which is not the sentence end the
+	/// file-name guard waits for; the address is still a domain, unlike the
+	/// colon that makes `focusboost.sh:` a line of the story.
+	#[aidoku_test]
+	fn a_url_path_slash_does_not_hide_the_domain() {
+		let cleaned = super::strip("Read more at https://freweovel.co/.");
+		assert_eq!(cleaned, "");
+	}
+
+	/// A URL path may end in a dot that is not the extension: the guard has to
+	/// read the address before it reads the file name.
+	#[aidoku_test]
+	fn a_url_path_does_not_hide_the_domain() {
+		let cleaned = super::strip("Read more at https://freweovel.co/chapter-1.");
+		assert_eq!(cleaned, "");
+	}
 }
