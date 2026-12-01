@@ -21,7 +21,8 @@
 //!    of at least three domain characters and followed by at least three
 //!    alphanumeric characters whose first one is lowercase, read through the
 //!    parentheses of a broken word: the text keeps them, and a broken word
-//!    takes its whole sentence;
+//!    takes its whole sentence. A URL inside a bracket group takes the group
+//!    and leaves the sentence standing - a word sequence is not a sentence;
 //! 3. `strip` glues the kept sentences back together.
 //!
 //! Set aside beside the two detections, they run between steps 1 and 2 and
@@ -317,7 +318,10 @@ fn without_dead_pairs(line: &str) -> String {
 			}
 			let beside = (left > 0 && is_sign(text[left - 1]))
 				|| (right < text.len() && is_sign(text[right]));
-			if beside && content.iter().any(|ch| ch.is_alphabetic()) {
+			// A URL inside the group names it as well: a word sequence is not
+			// a sentence, so the group goes and the sentence stays around it.
+			let inner: String = content.iter().collect();
+			if (beside && content.iter().any(|ch| ch.is_alphabetic())) || has_domain(&inner) {
 				let mut close_end = close_at + 1;
 				if text.get(close_end) == Some(&' ') && (open == 0 || text[open - 1] == ' ') {
 					close_end += 1;
@@ -830,5 +834,13 @@ mod tests {
 	fn a_chapter_number_between_signs_stays() {
 		let cleaned = super::strip("The title \u{2726} (99) \u{2726} continues");
 		assert_eq!(cleaned, "The title (99) continues");
+	}
+
+	/// A URL inside a bracket group is a word sequence, not a sentence: the
+	/// group goes and the sentence stays around it.
+	#[aidoku_test]
+	fn a_url_inside_a_group_takes_the_group() {
+		let cleaned = super::strip("He said (read freewebnovel.com now) loudly");
+		assert_eq!(cleaned, "He said loudly");
 	}
 }
