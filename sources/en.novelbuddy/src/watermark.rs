@@ -6,26 +6,32 @@
 //! neither prose nor alphanumeric; a foreign character is outside prose and
 //! alphanumeric, which is how the credit spells itself.
 //!
-//! The rules run in this order, one block at a time:
+//! Two detections carry the pass: a credit spelled out letter by letter, and
+//! a site name. The rules run in this order, one block at a time:
 //!
-//! 1. `strip_injected` removes a credit spelled out letter by letter, keeping
-//!    the prose around it and snapping the gap it leaves to one space or a
-//!    step of four, so indentation keeps its rung;
-//! 2. `dialogue_line` keeps the quote a dialogue line opens with, and leaves an
-//!    em dash where the marks answer nothing;
-//! 3. `without_dead_pairs` removes a note the site hangs on the signs beside
-//!    a bracket group: a sign beside names it, and a letter inside makes it
-//!    words;
-//! 4. `sentences` cuts what is left into sentences, so a credit can go without
-//!    the sentence beside it;
-//! 5. `clean_line` decides each sentence on its own: a site name takes the
-//!    sentence, plain prose stays, and a credit is cleaned word by word.
-//!    A site name is a dot preceded by a label of at least three domain
-//!    characters and followed by at least three alphanumeric characters
-//!    whose first one is lowercase, read through the parentheses of a
-//!    broken word: the text keeps them, and a broken word takes its whole
-//!    sentence;
-//! 6. `strip` glues the kept sentences back together.
+//! 1. `strip_injected` removes a credit spelled out letter by letter. The run
+//!    starts on a letter outside any word with a separator after it, and reads
+//!    letter by letter from there: never two letters together, one gap width
+//!    through the whole run - all blank or all not -, no bracket inside it,
+//!    and four letters at the least. It only counts with a mark on each side;
+//!    the gap it leaves snaps to one space or a step of four, so indentation
+//!    keeps its rung;
+//! 2. `clean_line` decides each sentence on its own: a site name takes the
+//!    sentence and plain prose stays. A site name is a dot preceded by a label
+//!    of at least three domain characters and followed by at least three
+//!    alphanumeric characters whose first one is lowercase, read through the
+//!    parentheses of a broken word: the text keeps them, and a broken word
+//!    takes its whole sentence;
+//! 3. `strip` glues the kept sentences back together.
+//!
+//! Set aside beside the two detections, they run between steps 1 and 2 and
+//! stay as they are: `dialogue_line` keeps the quote a dialogue line opens
+//! with, and leaves an em dash where the marks answer nothing;
+//! `without_dead_pairs` takes a note the site hangs on the signs beside a
+//! bracket group - a sign beside names it, and a letter inside makes it
+//! words; `sentences` cuts what is left into sentences, so a credit can go
+//! without the sentence beside it; and `clean_credit_sentence` takes a
+//! credit that spells itself in one word, mark by mark.
 //!
 //! Two constraints come from the corpus and look like bugs otherwise. An
 //! extension of two characters is a file name in the corpus, so
