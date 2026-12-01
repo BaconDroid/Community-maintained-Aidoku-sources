@@ -11,9 +11,9 @@
 //! 1. `strip_injected` removes a credit spelled out letter by letter, keeping
 //!    the prose around it and snapping the gap it leaves to one space or a
 //!    step of four, so indentation keeps its rung;
-//! 2. `without_dead_pairs` removes the bracket groups that hold no prose, and
-//!    a note the site hangs on the signs beside it; it keeps the sentences
-//!    inside one that holds a credit;
+//! 2. `without_dead_pairs` removes a note the site hangs on the signs beside
+//!    a bracket group: a sign beside names it, and a letter inside makes it
+//!    words;
 //! 3. `sentences` cuts what is left into sentences, so a credit can go without
 //!    the sentence beside it;
 //! 4. `clean_line` decides each sentence on its own: a site name takes the
@@ -271,19 +271,6 @@ fn sentences(text: &str) -> Vec<String> {
 	out
 }
 
-fn trim_noisy_walls(sentence: &str) -> Vec<&str> {
-	let words: Vec<&str> = sentence.split_whitespace().collect();
-	let mut start = 0;
-	let mut end = words.len();
-	while start < end && is_noisy(words[start].chars()) {
-		start += 1;
-	}
-	while end > start && is_noisy(words[end - 1].chars()) {
-		end -= 1;
-	}
-	words[start..end].to_vec()
-}
-
 fn without_dead_pairs(line: &str) -> String {
 	let mut text: Vec<char> = line.chars().collect();
 	loop {
@@ -333,33 +320,6 @@ fn without_dead_pairs(line: &str) -> String {
 				changed = true;
 				break;
 			}
-			let foreign = is_noisy(content.iter().copied());
-			// An empty pair is prose the site left behind, as in `Your
-			// Contribution: <>`: no letter of a credit is in it.
-			if content.len() <= 1 || !foreign {
-				continue;
-			}
-			let inner: String = content.iter().collect();
-			let mut kept: Vec<String> = Vec::new();
-			for sentence in sentences(&inner) {
-				let words = trim_noisy_walls(&sentence);
-				if words.is_empty() || words.iter().any(|word| is_noisy(word.chars())) {
-					continue;
-				}
-				kept.push(words.join(" "));
-			}
-			if !kept.is_empty() {
-				text.splice(open + 1..close_at, kept.join(" ").chars());
-				changed = true;
-				break;
-			}
-			let mut close_end = close_at + 1;
-			if text.get(close_end) == Some(&' ') && (open == 0 || text[open - 1] == ' ') {
-				close_end += 1;
-			}
-			text.drain(open..close_end);
-			changed = true;
-			break;
 		}
 		if !changed {
 			break;
