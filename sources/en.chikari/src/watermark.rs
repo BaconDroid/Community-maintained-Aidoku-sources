@@ -616,10 +616,38 @@ fn clean_line(line: &str) -> Option<String> {
 }
 
 /// Takes one block, not a document: the caller already split the text.
+/// The parentheses around one letter or the dot of a word are the site
+/// dodging the filter. The word is kept and the parentheses go, so the
+/// address after them can be read as a name. A parenthesis with a space or
+/// punctuation beside it is not inside a word, and a digit in parentheses is
+/// a chapter number: both stay.
+fn unwrap_parens(text: &str) -> String {
+	let chars: Vec<char> = text.chars().collect();
+	let mut out = String::default();
+	let mut at = 0;
+	while at < chars.len() {
+		let wraps = chars[at] == '('
+			&& chars.get(at + 2) == Some(&')')
+			&& (chars[at + 1].is_alphabetic() || chars[at + 1] == '.')
+			&& (at == 0 || chars[at - 1].is_alphabetic())
+			&& (at + 3 >= chars.len() || chars[at + 3].is_alphabetic())
+			&& (at > 0 || at + 3 < chars.len());
+		if wraps {
+			out.push(chars[at + 1]);
+			at += 3;
+		} else {
+			out.push(chars[at]);
+			at += 1;
+		}
+	}
+	out
+}
+
 pub(crate) fn strip(block: &str) -> String {
 	let mut kept: Vec<String> = Vec::new();
 	for line in block.trim().lines() {
-		if let Some(cleaned) = clean_line(&strip_injected(line)) {
+		let line = unwrap_parens(line);
+		if let Some(cleaned) = clean_line(&strip_injected(&line)) {
 			kept.push(cleaned);
 		}
 	}
@@ -691,6 +719,29 @@ mod tests {
 	#[aidoku_test]
 	fn a_parenthesized_label_still_carries_its_extension() {
 		let cleaned = super::strip("This chapter is updated by fr(e)ew\u{1d4b6}bn(o)vel.com");
+		assert_eq!(cleaned, "");
+	}
+
+	/// The word a parenthesis broke is kept; only the parentheses go, so a
+	/// name without an address reads as the prose around it.
+	#[aidoku_test]
+	fn a_broken_word_keeps_its_shape_without_the_parentheses() {
+		let cleaned = super::strip("The source of this content is fre(e)webnovel");
+		assert_eq!(cleaned, "The source of this content is freewebnovel");
+	}
+
+	/// A dot the site wrapped in parentheses still opens the extension.
+	#[aidoku_test]
+	fn a_wrapped_dot_still_opens_the_extension() {
+		let cleaned = super::strip("New novel chapters are published on free(w)ebnovel(.)com");
+		assert_eq!(cleaned, "");
+	}
+
+	/// The bracket rule keeps its reach on the brackets the parentheses pass
+	/// does not touch.
+	#[aidoku_test]
+	fn a_square_bracketed_word_still_goes() {
+		let cleaned = super::strip("The source is fr[e]webnovel.");
 		assert_eq!(cleaned, "");
 	}
 }
