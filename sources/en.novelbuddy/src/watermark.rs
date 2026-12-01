@@ -739,7 +739,7 @@ mod tests {
 	}
 
 	/// A wrap on the label's last letter sits between the word and the dot:
-	/// the parentheses go all the same, and the address after them opens.
+	/// the rule reads through the parentheses and the address opens.
 	#[aidoku_test]
 	fn a_wrap_before_the_dot_still_leaves_an_address() {
 		let cleaned = super::strip("This chapter is updat\u{1d4b6}d by fre(e)webnov(l).com");
