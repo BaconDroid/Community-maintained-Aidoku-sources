@@ -709,6 +709,23 @@ mod tests {
 		assert_eq!(super::strip(line), line);
 	}
 
+	/// A wrap on either edge of the word is still a broken word: the
+	/// sentence goes with it.
+	#[aidoku_test]
+	fn a_wrap_on_a_word_edge_takes_the_sentence() {
+		assert_eq!(super::strip("Read at (f)reewebnovel now"), "");
+		assert_eq!(super::strip("Read at freewebnove(l) now"), "");
+		assert_eq!(super::strip("Read at (f)reewebnove(l) now"), "");
+	}
+
+	/// A parenthesis standing alone between spaces is punctuation, not a
+	/// word the site broke: the line stays.
+	#[aidoku_test]
+	fn a_detached_parenthesis_is_not_a_broken_word() {
+		let line = "See (f) reewebnovel here";
+		assert_eq!(super::strip(line), line);
+	}
+
 	/// The parentheses around one letter of the label do not hide the
 	/// extension that follows it.
 	#[aidoku_test]
