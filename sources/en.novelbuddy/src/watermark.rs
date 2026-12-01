@@ -30,9 +30,11 @@
 //! with, and leaves an em dash where the marks answer nothing;
 //! `without_dead_pairs` takes a note the site hangs on the signs beside a
 //! bracket group - a sign beside names it, and a letter inside makes it
-//! words; `sentences` cuts what is left into sentences, so a credit can go
-//! without the sentence beside it; and `clean_credit_sentence` takes a
-//! credit that spells itself in one word, mark by mark.
+//! words; a URL in the content takes the group; and a foreign letter
+//! takes it whole, parentheses included. `sentences` cuts what is left into
+//! sentences, so a credit can go without the sentence beside it; and
+//! `clean_credit_sentence` takes a credit that spells itself in one word,
+//! mark by mark.
 //!
 //! Two constraints come from the corpus and look like bugs otherwise. An
 //! extension of two characters is a file name in the corpus, so
@@ -352,8 +354,14 @@ fn without_dead_pairs(line: &str) -> String {
 				|| (right < text.len() && is_sign(text[right]));
 			// A URL inside the group names it as well: a word sequence is not
 			// a sentence, so the group goes and the sentence stays around it.
+			// A foreign letter in the content is the credit's own spelling:
+			// the group leaves whole, parentheses included, so the word pass
+			// never gets to take the inside and leave the brackets behind.
 			let inner: String = content.iter().collect();
-			if (beside && content.iter().any(|ch| ch.is_alphabetic())) || has_domain(&inner) {
+			if (beside && content.iter().any(|ch| ch.is_alphabetic()))
+				|| has_domain(&inner)
+				|| content.iter().any(|ch| is_foreign(*ch))
+			{
 				let mut close_end = close_at + 1;
 				if text.get(close_end) == Some(&' ') && (open == 0 || text[open - 1] == ' ') {
 					close_end += 1;
@@ -990,5 +998,20 @@ mod tests {
 	fn three_letters_with_three_separators_stay() {
 		let line = "He kept [f-r-e-e] as is";
 		assert_eq!(super::strip(line), line);
+	}
+
+	/// An empty pair nobody emptied stays as it is.
+	#[aidoku_test]
+	fn an_empty_pair_is_left_alone() {
+		let line = "Your Contribution: <>";
+		assert_eq!(super::strip(line), line);
+	}
+
+	/// A group holding a foreign letter leaves whole, parentheses included:
+	/// the word pass never gets to take the inside and leave a bracket.
+	#[aidoku_test]
+	fn a_group_with_a_foreign_letter_leaves_whole() {
+		let cleaned = super::strip("He said (on N\u{43e}v\u{435}l\u{1d692}ght) now");
+		assert_eq!(cleaned, "He said now");
 	}
 }
