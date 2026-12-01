@@ -12,7 +12,8 @@
 //!    the prose around it and snapping the gap it leaves to one space or a
 //!    step of four, so indentation keeps its rung;
 //! 2. `without_dead_pairs` removes the bracket groups that hold no prose, and
-//!    keeps the sentences inside one that holds a credit;
+//!    a note the site hangs on the signs beside it; it keeps the sentences
+//!    inside one that holds a credit;
 //! 3. `sentences` cuts what is left into sentences, so a credit can go without
 //!    the sentence beside it;
 //! 4. `clean_line` decides each sentence on its own: a site name takes the
@@ -310,6 +311,28 @@ fn without_dead_pairs(line: &str) -> String {
 		let mut changed = false;
 		for (open, close_at) in pairs {
 			let content = &text[open + 1..close_at];
+			// The site hangs its note on the marks around a credit: a sign
+			// beside the group names it, and a letter inside makes it words.
+			// A chapter number between title marks has no letter and stays.
+			let mut left = open;
+			while left > 0 && text[left - 1].is_whitespace() {
+				left -= 1;
+			}
+			let mut right = close_at + 1;
+			while right < text.len() && text[right].is_whitespace() {
+				right += 1;
+			}
+			let beside = (left > 0 && is_sign(text[left - 1]))
+				|| (right < text.len() && is_sign(text[right]));
+			if beside && content.iter().any(|ch| ch.is_alphabetic()) {
+				let mut close_end = close_at + 1;
+				if text.get(close_end) == Some(&' ') && (open == 0 || text[open - 1] == ' ') {
+					close_end += 1;
+				}
+				text.drain(open..close_end);
+				changed = true;
+				break;
+			}
 			let foreign = is_noisy(content.iter().copied());
 			// An empty pair is prose the site left behind, as in `Your
 			// Contribution: <>`: no letter of a credit is in it.
@@ -811,5 +834,35 @@ mod tests {
 		assert_eq!(super::strip(stats), stats);
 		let tag = "[T/N: Great Hall -> Temple]";
 		assert_eq!(super::strip(tag), tag);
+	}
+
+	/// A note the site hangs on the signs around its credit goes with the
+	/// group, even though the words inside are prose.
+	#[aidoku_test]
+	fn a_note_on_the_signs_goes_with_its_group() {
+		let cleaned = super::strip(
+			"not only daring to oppose the absolute \u{2740} \u{2740} (Don\u{2019}t copy, read here) power of the Queen",
+		);
+		assert_eq!(
+			cleaned,
+			"not only daring to oppose the absolute power of the Queen"
+		);
+	}
+
+	/// The note the site hangs before the credit goes the same way.
+	#[aidoku_test]
+	fn a_note_before_the_credit_goes_with_its_group() {
+		let cleaned = super::strip(
+			"I recognize myself, and that is \u{2740} N\u{43e}v\u{435}l\u{3b9}ght \u{2740} (Original source) enough",
+		);
+		assert_eq!(cleaned, "I recognize myself, and that is enough");
+	}
+
+	/// A chapter number between title marks holds no letter: it stays, how
+	/// many digits it carries.
+	#[aidoku_test]
+	fn a_chapter_number_between_signs_stays() {
+		let cleaned = super::strip("The title \u{2726} (99) \u{2726} continues");
+		assert_eq!(cleaned, "The title (99) continues");
 	}
 }
