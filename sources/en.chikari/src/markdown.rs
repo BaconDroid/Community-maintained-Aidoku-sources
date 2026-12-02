@@ -579,9 +579,12 @@ pub fn to_markdown(input: &str) -> String {
 	pieces.retain(|piece| !piece.is_empty());
 	let text = pieces.join("\n\n");
 	let text = if settings::hide_watermark() {
+		// A fence runs across the paragraphs of the document, so one `Fences`
+		// is stepped by every block, in the order the blocks were read.
+		let mut fences = watermark::Fences::default();
 		blocks(&text)
 			.iter()
-			.map(|block| watermark::strip(block))
+			.map(|block| watermark::strip(block, &mut fences))
 			.filter(|block| !block.is_empty())
 			.collect::<Vec<String>>()
 			.join("\n\n")

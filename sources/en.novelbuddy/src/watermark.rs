@@ -545,9 +545,60 @@ fn paragraph(lines: Vec<String>) -> String {
 }
 
 /// Takes one block, not a document: the caller already split the text.
-pub(crate) fn strip(block: &str) -> String {
+/// The fence a document holds open. A fence runs across paragraphs, so one
+/// `Fences` is stepped by every line, in order; a line inside one is code and
+/// leaves the watermark pass untouched.
+#[derive(Default)]
+pub(crate) struct Fences {
+	open: Option<(char, usize)>,
+}
+
+/// The run of backticks or tildes a line starts with: the marker, how wide
+/// the run is, and what follows it.
+fn fence_run(line: &str) -> Option<(char, usize, &str)> {
+	let trimmed = line.trim_start();
+	let first = trimmed.chars().next()?;
+	if first != '`' && first != '~' {
+		return None;
+	}
+	let width = trimmed.chars().take_while(|ch| *ch == first).count();
+	(width >= 3).then_some((first, width, &trimmed[width..]))
+}
+
+impl Fences {
+	/// Step one line, in document order, and answer whether the line is code:
+	/// a fence marker, or a line inside a fence. A fence closes only on a run
+	/// of its own marker, at least as wide as the run that opened it, with
+	/// nothing after it. A backtick fence takes no backtick in its opening
+	/// line, so a line of prose that starts with inline code is not a fence.
+	pub(crate) fn step(&mut self, line: &str) -> bool {
+		let Some((marker, width, rest)) = fence_run(line) else {
+			return self.open.is_some();
+		};
+		let Some((open_marker, open_width)) = self.open else {
+			if marker == '`' && rest.contains('`') {
+				return false;
+			}
+			self.open = Some((marker, width));
+			return true;
+		};
+		if marker == open_marker && width >= open_width && rest.trim().is_empty() {
+			self.open = None;
+		}
+		true
+	}
+}
+
+/// Takes one block, not a document: the caller already split the text.
+/// `fences` belongs to the document, not to the block: a fence runs across
+/// the paragraphs, and both passes step the same one, line by line, in order.
+pub(crate) fn strip(block: &str, fences: &mut Fences) -> String {
 	let mut kept: Vec<String> = Vec::new();
 	for line in block.trim().lines() {
+		if fences.step(line) {
+			kept.push(line.into());
+			continue;
+		}
 		if let Some(cleaned) = clean_line(&strip_injected(line)) {
 			kept.push(cleaned);
 		}
@@ -557,11 +608,12 @@ pub(crate) fn strip(block: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+	use super::Fences;
 	use aidoku_test::aidoku_test;
 
 	#[aidoku_test]
 	fn an_unclosed_bracket_after_a_credit_does_not_panic() {
-		let cleaned = super::strip("\u{444} (");
+		let cleaned = super::strip("\u{444} (", &mut Fences::default());
 		assert!(!cleaned.contains('\u{444}'));
 	}
 
@@ -569,7 +621,10 @@ mod tests {
 	/// line of a script log, and the sentence around it is the story.
 	#[aidoku_test]
 	fn a_file_name_is_not_a_domain() {
-		let cleaned = super::strip("focusboost.sh: 600 points shifted to Focus");
+		let cleaned = super::strip(
+			"focusboost.sh: 600 points shifted to Focus",
+			&mut Fences::default(),
+		);
 		assert_eq!(cleaned, "focusboost.sh: 600 points shifted to Focus");
 	}
 
@@ -577,7 +632,10 @@ mod tests {
 	/// that follows it must not swallow it.
 	#[aidoku_test]
 	fn a_contraction_keeps_its_apostrophe() {
-		let cleaned = super::strip("it wasn't \u{b0}* N  v  l  i  g  h  t *\u{b0} normal");
+		let cleaned = super::strip(
+			"it wasn't \u{b0}* N  v  l  i  g  h  t *\u{b0} normal",
+			&mut Fences::default(),
+		);
 		assert_eq!(cleaned, "it wasn't normal");
 	}
 
@@ -585,7 +643,10 @@ mod tests {
 	/// alphanumeric all the same, so the extension still names a domain.
 	#[aidoku_test]
 	fn a_styled_extension_still_names_a_domain() {
-		let cleaned = super::strip("The source of this c\u{1d4f8}ntent is freweovel.co\u{271}.");
+		let cleaned = super::strip(
+			"The source of this c\u{1d4f8}ntent is freweovel.co\u{271}.",
+			&mut Fences::default(),
+		);
 		assert_eq!(cleaned, "");
 	}
 
@@ -593,7 +654,7 @@ mod tests {
 	/// of the story.
 	#[aidoku_test]
 	fn a_three_letter_extension_is_a_domain() {
-		let cleaned = super::strip("See novel-fire.xyz for more.");
+		let cleaned = super::strip("See novel-fire.xyz for more.", &mut Fences::default());
 		assert_eq!(cleaned, "");
 	}
 
@@ -603,6 +664,7 @@ mod tests {
 	fn a_label_ending_in_a_foreign_letter_is_a_domain() {
 		let cleaned = super::strip(
 			"Follow curr\u{1d4b6}nt nov\u{1d4b6}ls on f\u{027e}ewe\u{0251}n\u{04b3}ve\u{026d}.com.",
+			&mut Fences::default(),
 		);
 		assert_eq!(cleaned, "");
 	}
@@ -612,7 +674,7 @@ mod tests {
 	#[aidoku_test]
 	fn a_capital_after_a_period_is_not_a_domain() {
 		let line = "he was in a rush and had no idea of the implications of the offer.His gut told him not to go";
-		assert_eq!(super::strip(line), line);
+		assert_eq!(super::strip(line, &mut Fences::default()), line);
 	}
 
 	/// A label of one or two characters does not name a domain, whatever
@@ -620,16 +682,25 @@ mod tests {
 	#[aidoku_test]
 	fn a_short_label_does_not_name_a_domain() {
 		let line = "See a.xyz for more of the story";
-		assert_eq!(super::strip(line), line);
+		assert_eq!(super::strip(line, &mut Fences::default()), line);
 	}
 
 	/// A wrap on either edge of the word is still a broken word: the
 	/// sentence goes with it.
 	#[aidoku_test]
 	fn a_wrap_on_a_word_edge_takes_the_sentence() {
-		assert_eq!(super::strip("Read at (f)reewebnovel now"), "");
-		assert_eq!(super::strip("Read at freewebnove(l) now"), "");
-		assert_eq!(super::strip("Read at (f)reewebnove(l) now"), "");
+		assert_eq!(
+			super::strip("Read at (f)reewebnovel now", &mut Fences::default()),
+			""
+		);
+		assert_eq!(
+			super::strip("Read at freewebnove(l) now", &mut Fences::default()),
+			""
+		);
+		assert_eq!(
+			super::strip("Read at (f)reewebnove(l) now", &mut Fences::default()),
+			""
+		);
 	}
 
 	/// A parenthesis standing alone between spaces is punctuation, not a
@@ -637,14 +708,17 @@ mod tests {
 	#[aidoku_test]
 	fn a_detached_parenthesis_is_not_a_broken_word() {
 		let line = "See (f) reewebnovel here";
-		assert_eq!(super::strip(line), line);
+		assert_eq!(super::strip(line, &mut Fences::default()), line);
 	}
 
 	/// The parentheses around one letter of the label do not hide the
 	/// extension that follows it.
 	#[aidoku_test]
 	fn a_parenthesized_label_still_carries_its_extension() {
-		let cleaned = super::strip("This chapter is updated by fr(e)ew\u{1d4b6}bn(o)vel.com");
+		let cleaned = super::strip(
+			"This chapter is updated by fr(e)ew\u{1d4b6}bn(o)vel.com",
+			&mut Fences::default(),
+		);
 		assert_eq!(cleaned, "");
 	}
 
@@ -652,7 +726,10 @@ mod tests {
 	/// themselves are prose and stay in the text.
 	#[aidoku_test]
 	fn a_broken_word_takes_the_sentence() {
-		let cleaned = super::strip("The source of this content is fre(e)webnovel");
+		let cleaned = super::strip(
+			"The source of this content is fre(e)webnovel",
+			&mut Fences::default(),
+		);
 		assert_eq!(cleaned, "");
 	}
 
@@ -661,21 +738,27 @@ mod tests {
 	#[aidoku_test]
 	fn an_innocent_parenthesis_stays() {
 		let line = "He said (hello there) softly";
-		assert_eq!(super::strip(line), line);
+		assert_eq!(super::strip(line, &mut Fences::default()), line);
 	}
 
 	/// A sequence of words in parentheses takes its sentence when one of the
 	/// words inside is broken.
 	#[aidoku_test]
 	fn a_parenthesized_sequence_with_a_broken_word_takes_the_sentence() {
-		let cleaned = super::strip("The site posted (read fre(e)webnovel here) daily");
+		let cleaned = super::strip(
+			"The site posted (read fre(e)webnovel here) daily",
+			&mut Fences::default(),
+		);
 		assert_eq!(cleaned, "");
 	}
 
 	/// A dot the site wrapped in parentheses still opens the extension.
 	#[aidoku_test]
 	fn a_wrapped_dot_still_opens_the_extension() {
-		let cleaned = super::strip("New novel chapters are published on free(w)ebnovel(.)com");
+		let cleaned = super::strip(
+			"New novel chapters are published on free(w)ebnovel(.)com",
+			&mut Fences::default(),
+		);
 		assert_eq!(cleaned, "");
 	}
 
@@ -683,7 +766,7 @@ mod tests {
 	/// does not touch.
 	#[aidoku_test]
 	fn a_square_bracketed_word_still_goes() {
-		let cleaned = super::strip("The source is fr[e]webnovel.");
+		let cleaned = super::strip("The source is fr[e]webnovel.", &mut Fences::default());
 		assert_eq!(cleaned, "");
 	}
 
@@ -691,7 +774,10 @@ mod tests {
 	/// the rule reads through the parentheses and the address opens.
 	#[aidoku_test]
 	fn a_wrap_before_the_dot_still_leaves_an_address() {
-		let cleaned = super::strip("This chapter is updat\u{1d4b6}d by fre(e)webnov(l).com");
+		let cleaned = super::strip(
+			"This chapter is updat\u{1d4b6}d by fre(e)webnov(l).com",
+			&mut Fences::default(),
+		);
 		assert_eq!(cleaned, "");
 	}
 
@@ -700,19 +786,31 @@ mod tests {
 	#[aidoku_test]
 	fn a_spelled_credit_goes_in_every_corpus_style() {
 		assert_eq!(
-			super::strip("Even {N*o*v*e*l*i*g*h*t} Punchnoi failed to keep up with her."),
+			super::strip(
+				"Even {N*o*v*e*l*i*g*h*t} Punchnoi failed to keep up with her.",
+				&mut Fences::default()
+			),
 			"Even Punchnoi failed to keep up with her."
 		);
 		assert_eq!(
-			super::strip("Look. [N O V E L I G H T] Even the palace maids were looking at me."),
+			super::strip(
+				"Look. [N O V E L I G H T] Even the palace maids were looking at me.",
+				&mut Fences::default()
+			),
 			"Look. Even the palace maids were looking at me."
 		);
 		assert_eq!(
-			super::strip("I could /N_o_v_e_l_i_g_h_t/ see all of the water evaporate."),
+			super::strip(
+				"I could /N_o_v_e_l_i_g_h_t/ see all of the water evaporate.",
+				&mut Fences::default()
+			),
 			"I could see all of the water evaporate."
 		);
 		assert_eq!(
-			super::strip("Stella voiced a thought similar to <<N.o.v.e.l.i.g.h.t>> mine."),
+			super::strip(
+				"Stella voiced a thought similar to <<N.o.v.e.l.i.g.h.t>> mine.",
+				&mut Fences::default()
+			),
 			"Stella voiced a thought similar to mine."
 		);
 	}
@@ -722,9 +820,9 @@ mod tests {
 	#[aidoku_test]
 	fn stats_and_a_translator_tag_stay() {
 		let stats = "Strength: 3.8 -> 3.9 (+0.1)";
-		assert_eq!(super::strip(stats), stats);
+		assert_eq!(super::strip(stats, &mut Fences::default()), stats);
 		let tag = "[T/N: Great Hall -> Temple]";
-		assert_eq!(super::strip(tag), tag);
+		assert_eq!(super::strip(tag, &mut Fences::default()), tag);
 	}
 
 	/// A note the site hangs on the signs around its credit goes with the
@@ -733,6 +831,7 @@ mod tests {
 	fn a_note_on_the_signs_goes_with_its_group() {
 		let cleaned = super::strip(
 			"not only daring to oppose the absolute \u{2740} \u{2740} (Don\u{2019}t copy, read here) power of the Queen",
+			&mut Fences::default(),
 		);
 		assert_eq!(
 			cleaned,
@@ -745,6 +844,7 @@ mod tests {
 	fn a_note_before_the_credit_goes_with_its_group() {
 		let cleaned = super::strip(
 			"I recognize myself, and that is \u{2740} N\u{43e}v\u{435}l\u{3b9}ght \u{2740} (Original source) enough",
+			&mut Fences::default(),
 		);
 		assert_eq!(cleaned, "I recognize myself, and that is enough");
 	}
@@ -753,7 +853,10 @@ mod tests {
 	/// many digits it carries.
 	#[aidoku_test]
 	fn a_chapter_number_between_signs_stays() {
-		let cleaned = super::strip("The title \u{2726} (99) \u{2726} continues");
+		let cleaned = super::strip(
+			"The title \u{2726} (99) \u{2726} continues",
+			&mut Fences::default(),
+		);
 		assert_eq!(cleaned, "The title (99) continues");
 	}
 
@@ -761,7 +864,10 @@ mod tests {
 	/// group goes and the sentence stays around it.
 	#[aidoku_test]
 	fn a_url_inside_a_group_takes_the_group() {
-		let cleaned = super::strip("He said (read freewebnovel.com now) loudly");
+		let cleaned = super::strip(
+			"He said (read freewebnovel.com now) loudly",
+			&mut Fences::default(),
+		);
 		assert_eq!(cleaned, "He said loudly");
 	}
 
@@ -770,21 +876,24 @@ mod tests {
 	#[aidoku_test]
 	fn three_letters_with_three_separators_stay() {
 		let line = "He kept [f-r-e-e] as is";
-		assert_eq!(super::strip(line), line);
+		assert_eq!(super::strip(line, &mut Fences::default()), line);
 	}
 
 	/// An empty pair nobody emptied stays as it is.
 	#[aidoku_test]
 	fn an_empty_pair_is_left_alone() {
 		let line = "Your Contribution: <>";
-		assert_eq!(super::strip(line), line);
+		assert_eq!(super::strip(line, &mut Fences::default()), line);
 	}
 
 	/// A group holding a foreign letter leaves whole, parentheses included:
 	/// the word pass never gets to take the inside and leave a bracket.
 	#[aidoku_test]
 	fn a_group_with_a_foreign_letter_leaves_whole() {
-		let cleaned = super::strip("He said (on N\u{43e}v\u{435}l\u{1d692}ght) now");
+		let cleaned = super::strip(
+			"He said (on N\u{43e}v\u{435}l\u{1d692}ght) now",
+			&mut Fences::default(),
+		);
 		assert_eq!(cleaned, "He said now");
 	}
 
@@ -794,10 +903,12 @@ mod tests {
 	fn a_note_beside_the_credit_goes_with_its_group() {
 		let cleaned = super::strip(
 			"I * N\u{43e}\u{432}\u{435}\u{43b}\u{3b9}ght * (Continue reading) was going to have a headache again for a while.",
+			&mut Fences::default(),
 		);
 		assert_eq!(cleaned, "I was going to have a headache again for a while.");
 		let glued = super::strip(
 			"I recognize myself, and that is N\u{43e}\u{432}\u{435}\u{43b}\u{3b9}ght(Original source) enough",
+			&mut Fences::default(),
 		);
 		assert_eq!(glued, "I recognize myself, and that is enough");
 	}
@@ -807,11 +918,20 @@ mod tests {
 	#[aidoku_test]
 	fn an_unmarked_spelled_credit_goes() {
 		assert_eq!(
-			super::strip("it wasn't N  v  l  i  g  h  t normal"),
+			super::strip(
+				"it wasn't N  v  l  i  g  h  t normal",
+				&mut Fences::default()
+			),
 			"it wasn't normal"
 		);
-		assert_eq!(super::strip("N  v  l  i  g  h  t was here"), "was here");
-		assert_eq!(super::strip("it wasn't N  v  l  i  g  h  t"), "it wasn't");
+		assert_eq!(
+			super::strip("N  v  l  i  g  h  t was here", &mut Fences::default()),
+			"was here"
+		);
+		assert_eq!(
+			super::strip("it wasn't N  v  l  i  g  h  t", &mut Fences::default()),
+			"it wasn't"
+		);
 	}
 
 	/// A URL closes its path with a slash, which is not the sentence end the
@@ -819,7 +939,10 @@ mod tests {
 	/// colon that makes `focusboost.sh:` a line of the story.
 	#[aidoku_test]
 	fn a_url_path_slash_does_not_hide_the_domain() {
-		let cleaned = super::strip("Read more at https://freweovel.co/.");
+		let cleaned = super::strip(
+			"Read more at https://freweovel.co/.",
+			&mut Fences::default(),
+		);
 		assert_eq!(cleaned, "");
 	}
 
@@ -827,7 +950,10 @@ mod tests {
 	/// read the address before it reads the file name.
 	#[aidoku_test]
 	fn a_url_path_does_not_hide_the_domain() {
-		let cleaned = super::strip("Read more at https://freweovel.co/chapter-1.");
+		let cleaned = super::strip(
+			"Read more at https://freweovel.co/chapter-1.",
+			&mut Fences::default(),
+		);
 		assert_eq!(cleaned, "");
 	}
 }
