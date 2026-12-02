@@ -523,20 +523,6 @@ fn bracket_close(open: char) -> Option<char> {
 	pair_close(open)
 }
 
-/// A single glyph between parentheses is the text quoting a character, not a
-/// credit spelling itself, so the word keeps its shape.
-fn holds_quoted_symbol(word: &str) -> bool {
-	let chars: Vec<char> = word.chars().collect();
-	chars.iter().enumerate().any(|(at, ch)| {
-		bracket_close(*ch).is_some_and(|close| {
-			chars
-				.get(at + 1)
-				.is_some_and(|inner| !is_prose_char(*inner))
-				&& chars.get(at + 2) == Some(&close)
-		})
-	})
-}
-
 /// A credit wears marks on both sides of its word. With a mark on each side they
 /// are its own and leave with it; with one side bare, the mark belongs to the
 /// text and stays. The counts need not agree: `##` before and `#` after is still
@@ -598,10 +584,6 @@ fn clean_credit_sentence(text: &str) -> Option<String> {
 	let words = strip_marked_word(&text.split_whitespace().collect::<Vec<&str>>());
 	let mut kept: Vec<String> = Vec::new();
 	for word in &words {
-		if holds_quoted_symbol(word) {
-			kept.push(word.into());
-			continue;
-		}
 		let chars: Vec<char> = word.chars().collect();
 		let mut clean = String::default();
 		let mut at = 0;
