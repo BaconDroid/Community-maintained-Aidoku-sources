@@ -63,22 +63,11 @@ const PAIRS: &[(char, char)] = &[
 	('[', ']'),
 	('{', '}'),
 	('<', '>'),
-	('\u{AB}', '\u{BB}'),
-	('\u{201A}', '\u{2018}'),
-	('\u{201E}', '\u{201C}'),
-	('\u{2018}', '\u{2019}'),
 	('\u{2045}', '\u{2046}'),
-	('\u{201C}', '\u{201D}'),
-	('\u{2039}', '\u{203A}'),
 ];
 
 const SPELLED_MIN_LETTERS: usize = 4;
 const SPELLED_MIN_SEPARATORS: usize = 4;
-
-const QUOTES: &[char] = &[
-	'"', '\'', '\u{201C}', '\u{201D}', '\u{2018}', '\u{2019}', '\u{AB}', '\u{BB}', '\u{2039}',
-	'\u{203A}',
-];
 
 const SENTENCE_ENDS: &[char] = &[
 	'.', '!', '?', '\u{2026}', '\u{203C}', '\u{203D}', '\u{2047}', '\u{2048}', '\u{2049}',
@@ -114,8 +103,8 @@ fn is_separator(ch: char) -> bool {
 	!ch.is_alphanumeric() && !LINE_BREAKS.contains(&ch)
 }
 
-fn is_quote(ch: char) -> bool {
-	QUOTES.contains(&ch)
+fn is_domain_char(ch: char) -> bool {
+	ch.is_alphanumeric() || ch == '-'
 }
 
 fn pair_close(open: char) -> Option<char> {
@@ -126,18 +115,8 @@ fn matching_opener(close: char) -> Option<char> {
 	PAIRS.iter().find(|pair| pair.1 == close).map(|pair| pair.0)
 }
 
-/// The closer of a bracket, never of a quote: a quoted line is speech to keep,
-/// and the dead-pair rule reads the same distinction from the same list.
 fn bracket_close(open: char) -> Option<char> {
-	if is_quote(open) {
-		return None;
-	}
 	pair_close(open)
-}
-
-/// A label of a domain: letters, digits and hyphens, as in `novel-fire`.
-fn is_domain_char(ch: char) -> bool {
-	ch.is_alphanumeric() || ch == '-'
 }
 
 /// A mark the credit puts around its word: neither a letter nor a digit, nor
@@ -180,7 +159,8 @@ fn spelled_run(text: &[char], start: usize) -> Option<usize> {
 	}
 	// An apostrophe belongs to the word it follows, so the run must not start
 	// inside a contraction.
-	if start > 1 && is_quote(text[start - 1]) && text[start - 2].is_alphabetic() {
+	if start > 1 && matches!(text[start - 1], '\'' | '\u{2019}') && text[start - 2].is_alphabetic()
+	{
 		return None;
 	}
 	if !is_separator(*text.get(start + 1)?) {
@@ -346,9 +326,6 @@ fn without_dead_pairs(line: &str) -> String {
 		let mut stack: Vec<usize> = Vec::new();
 		let mut pairs: Vec<(usize, usize)> = Vec::new();
 		for (at, ch) in text.iter().enumerate() {
-			if is_quote(*ch) {
-				continue;
-			}
 			if bracket_close(*ch).is_some() {
 				stack.push(at);
 				continue;
