@@ -19,10 +19,11 @@
 //!    the sentence beside it;
 //! 5. `clean_line` decides each sentence on its own: a site name takes the
 //!    sentence, plain prose stays, and a credit is cleaned word by word.
-//!    A site name is a dot preceded by a domain character and followed by
-//!    at least three alphanumeric characters whose first one is lowercase,
-//!    read through the parentheses of a broken word: the text keeps them,
-//!    and a broken word takes its whole sentence;
+//!    A site name is a dot preceded by a label of at least three domain
+//!    characters and followed by at least three alphanumeric characters
+//!    whose first one is lowercase, read through the parentheses of a
+//!    broken word: the text keeps them, and a broken word takes its whole
+//!    sentence;
 //! 6. `strip` glues the kept sentences back together.
 //!
 //! Two constraints come from the corpus and look like bugs otherwise. An
@@ -479,12 +480,12 @@ fn wrapped_text(line: &str, mark_end: usize) -> Option<String> {
 	(!inner.is_empty()).then(|| String::from(inner))
 }
 
-/// True when the sentence carries a domain-shaped token: a dot preceded by a
-/// domain character, and followed by at least three alphanumeric characters
-/// whose first one is lowercase. The parentheses of a broken word are
-/// invisible here: the rule reads through them and the text keeps them. An
-/// uppercase letter after the dot begins a sentence (`offer.His`), it does
-/// not extend a name.
+/// True when the sentence carries a domain-shaped token: a dot with a label
+/// of at least three domain characters before it, and at least three
+/// alphanumeric characters after it whose first one is lowercase. The
+/// parentheses of a broken word are invisible here: the rule reads through
+/// them and the text keeps them. An uppercase letter after the dot begins a
+/// sentence (`offer.His`), it does not extend a name.
 fn has_domain(sentence: &str) -> bool {
 	let chars: Vec<char> = sentence
 		.chars()
@@ -492,7 +493,11 @@ fn has_domain(sentence: &str) -> bool {
 		.collect();
 	(0..chars.len()).any(|at| {
 		chars[at] == '.'
-			&& at > 0 && is_domain_char(chars[at - 1])
+			&& chars[..at]
+				.iter()
+				.rev()
+				.take_while(|ch| is_domain_char(**ch))
+				.count() > 2
 			&& chars
 				.get(at + 1)
 				.is_some_and(|ch| ch.is_alphabetic() && ch.is_lowercase())
@@ -828,6 +833,14 @@ mod tests {
 	#[aidoku_test]
 	fn a_capital_after_a_period_is_not_a_domain() {
 		let line = "he was in a rush and had no idea of the implications of the offer.His gut told him not to go";
+		assert_eq!(super::strip(line), line);
+	}
+
+	/// A label of one or two characters does not name a domain, whatever
+	/// the extension after the dot says.
+	#[aidoku_test]
+	fn a_short_label_does_not_name_a_domain() {
+		let line = "See a.xyz for more of the story";
 		assert_eq!(super::strip(line), line);
 	}
 
