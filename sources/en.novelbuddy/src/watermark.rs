@@ -844,6 +844,23 @@ mod tests {
 		assert_eq!(super::strip(line), line);
 	}
 
+	/// A wrap on either edge of the word is still a broken word: the
+	/// sentence goes with it.
+	#[aidoku_test]
+	fn a_wrap_on_a_word_edge_takes_the_sentence() {
+		assert_eq!(super::strip("Read at (f)reewebnovel now"), "");
+		assert_eq!(super::strip("Read at freewebnove(l) now"), "");
+		assert_eq!(super::strip("Read at (f)reewebnove(l) now"), "");
+	}
+
+	/// A parenthesis standing alone between spaces is punctuation, not a
+	/// word the site broke: the line stays.
+	#[aidoku_test]
+	fn a_detached_parenthesis_is_not_a_broken_word() {
+		let line = "See (f) reewebnovel here";
+		assert_eq!(super::strip(line), line);
+	}
+
 	/// The parentheses around one letter of the label do not hide the
 	/// extension that follows it.
 	#[aidoku_test]
@@ -897,5 +914,37 @@ mod tests {
 	fn a_wrap_before_the_dot_still_leaves_an_address() {
 		let cleaned = super::strip("This chapter is updat\u{1d4b6}d by fre(e)webnov(l).com");
 		assert_eq!(cleaned, "");
+	}
+
+	/// The credit spells itself letter by letter between marks: every style
+	/// the corpus uses goes with the marks.
+	#[aidoku_test]
+	fn a_spelled_credit_goes_in_every_corpus_style() {
+		assert_eq!(
+			super::strip("Even {N*o*v*e*l*i*g*h*t} Punchnoi failed to keep up with her."),
+			"Even Punchnoi failed to keep up with her."
+		);
+		assert_eq!(
+			super::strip("Look. [N O V E L I G H T] Even the palace maids were looking at me."),
+			"Look. Even the palace maids were looking at me."
+		);
+		assert_eq!(
+			super::strip("I could /N_o_v_e_l_i_g_h_t/ see all of the water evaporate."),
+			"I could see all of the water evaporate."
+		);
+		assert_eq!(
+			super::strip("Stella voiced a thought similar to <<N.o.v.e.l.i.g.h.t>> mine."),
+			"Stella voiced a thought similar to mine."
+		);
+	}
+
+	/// A line of stats and a translator tag keep their separators: they are
+	/// not a credit spelling itself.
+	#[aidoku_test]
+	fn stats_and_a_translator_tag_stay() {
+		let stats = "Strength: 3.8 -> 3.9 (+0.1)";
+		assert_eq!(super::strip(stats), stats);
+		let tag = "[T/N: Great Hall -> Temple]";
+		assert_eq!(super::strip(tag), tag);
 	}
 }
