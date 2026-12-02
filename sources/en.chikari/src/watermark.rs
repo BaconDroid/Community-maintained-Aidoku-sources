@@ -110,12 +110,6 @@ fn is_foreign(ch: char) -> bool {
 	!is_prose_char(ch) && ch.is_alphanumeric()
 }
 
-/// True when the word carries anything the prose blocks do not hold: a sign or
-/// a letter from another script.
-fn is_noisy(text: impl IntoIterator<Item = char>) -> bool {
-	text.into_iter().any(|ch| !is_prose_char(ch))
-}
-
 fn is_separator(ch: char) -> bool {
 	!ch.is_alphanumeric() && !LINE_BREAKS.contains(&ch)
 }
@@ -156,7 +150,7 @@ fn is_credit_mark(ch: char) -> bool {
 /// `***`, or a mark still holding the sentence's punctuation, as `#.` does.
 /// A bare `,` or `.` is the sentence's, not the credit's.
 fn is_mark_token(word: &str) -> bool {
-	word.chars().all(|ch| !ch.is_alphanumeric()) && word.chars().any(is_credit_mark)
+	!word.is_empty() && word.chars().all(is_credit_mark)
 }
 
 /// The marks a credit left on one side, past the spaces that touch it.
@@ -697,7 +691,7 @@ fn clean_line(line: &str) -> Option<String> {
 		if has_domain(sentence) || has_broken_word(sentence) {
 			continue;
 		}
-		if !is_noisy(sentence.chars()) {
+		if !sentence.chars().any(|ch| !is_prose_char(ch)) {
 			parts.push(sentence.into());
 		} else if let Some(cleaned) = clean_credit_sentence(sentence) {
 			parts.push(cleaned);
