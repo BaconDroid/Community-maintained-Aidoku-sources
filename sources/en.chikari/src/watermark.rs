@@ -83,11 +83,6 @@ const SENTENCE_ENDS: &[char] = &[
 	'.', '!', '?', '\u{2026}', '\u{203C}', '\u{203D}', '\u{2047}', '\u{2048}', '\u{2049}',
 ];
 
-/// The punctuation a sentence keeps between its ends: a pause, not a stop. The
-/// credit reads it as prose, so it comes back with the sentence instead of
-/// leaving with the marks.
-const SENTENCE_PAUSES: &[char] = &[',', ';', ':'];
-
 /// A line break ends a line, so it never separates two words.
 const LINE_BREAKS: &[char] = &['\n', '\r'];
 
@@ -586,12 +581,7 @@ fn strip_marked_word(words: &[&str]) -> Vec<String> {
 /// A mark the credit puts around its word: neither a letter nor a digit, nor
 /// the punctuation a sentence keeps.
 fn is_credit_mark(ch: char) -> bool {
-	!ch.is_alphanumeric() && !is_sentence_punctuation(ch)
-}
-
-/// What a sentence keeps: the marks that stop it and the marks that pause it.
-fn is_sentence_punctuation(ch: char) -> bool {
-	SENTENCE_ENDS.contains(&ch) || SENTENCE_PAUSES.contains(&ch)
+	!ch.is_alphanumeric() && !SENTENCE_ENDS.contains(&ch) && !matches!(ch, ',' | ';' | ':')
 }
 
 /// A token that carries at least one credit mark and no letter or digit: `#`,
