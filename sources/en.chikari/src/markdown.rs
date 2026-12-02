@@ -9,14 +9,16 @@ use aidoku::{
 };
 use core::fmt::Write as _;
 
-use crate::{BASE_URL, settings, watermark};
+use crate::{BASE_URL, lines, settings, watermark};
 
-// The rules that decide how a line reads as Markdown live at the bottom of this
-// file: `dialogue_line` keeps a dialogue's opening quote, `dialogue_marks` turns
-// a leading run of signs into one em dash, `wrapped_text` keeps only the prose of
-// a line walled in by signs. None of them reads a credit, so none belongs in
-// `watermark.rs`; `watermark::clean_line` still calls them, because `strip`
-// consumes the leading sign run before a sentence is assembled.
+// The rules that decide how a line reads as Markdown live in `lines.rs`,
+// beside the character classes they read: `dialogue_line` keeps a dialogue's
+// opening quote, `dialogue_marks` turns a leading run of signs into one em
+// dash, `wrapped_text` keeps only the prose of a line walled in by signs, and
+// `Fences` names the lines that are code. None of them reads a credit, so none
+// belongs in `watermark.rs`, and `watermark::clean_line` calls `lines::
+// dialogue_line` rather than a rule of this file, because `strip` removes the
+// leading sign run before a sentence is assembled.
 
 // Names the parser is allowed to read as markup. Any other `<` opens prose: the
 // parser would take `<Maddened Enlightenment>` for a tag with an attribute and
@@ -211,6 +213,23 @@ fn convert_inline_code(element: &Element, output: &mut String) {
 	let mut raw = String::default();
 	append_raw_text(element, &mut raw);
 	if raw.is_empty() {
+		return;
+	}
+	// A span that runs over several lines cannot stay inline: read line by
+	// line, a sign-leading line inside it would be rewritten, and Markdown
+	// folds the line breaks of a code span into spaces anyway. A fence keeps
+	// every byte the author wrote, and both passes leave a fence alone.
+	if raw.contains('\n') {
+		break_before_block(output);
+		let fence = "`".repeat(3.max(longest_backtick_run(&raw) + 1));
+		output.push_str(&fence);
+		output.push('\n');
+		output.push_str(&raw);
+		if !raw.ends_with('\n') {
+			output.push('\n');
+		}
+		output.push_str(&fence);
+		output.push_str("\n\n");
 		return;
 	}
 	let ticks = longest_backtick_run(&raw) + 1;
@@ -558,176 +577,6 @@ fn leaves_open(block: &str) -> bool {
 	depth > 0
 }
 
-fn quote_counterpart(quote: char, from_opener: bool) -> Option<char> {
-	if !watermark::is_quote(quote) {
-		return None;
-	}
-	if quote.is_ascii() {
-		return Some(quote);
-	}
-	if from_opener {
-		watermark::pair_close(quote)
-	} else {
-		watermark::matching_opener(quote)
-	}
-}
-
-/// A quote may front the marks of a dialogue line: it is set aside so the marks
-/// are still read as the opener, then put back in front of the result.
-///
-/// These rules decide how a line reads as Markdown, not what the credit left
-/// behind, so they live here. `watermark::clean_line` still calls them: `strip`
-/// removes the leading sign run before any sentence is assembled, so a pass
-/// placed after the watermark step never sees the dash the rule must produce
-/// (40 of 360 corpus chapters lose their em dash that way).
-pub(crate) fn dialogue_line(line: &str) -> String {
-	let lead_end = line.len()
-		- line
-			.trim_start_matches(|ch| watermark::is_sign(ch) || watermark::is_quote(ch) || ch == ' ')
-			.len();
-	let lead = &line[..lead_end];
-	let Some(quote) = lead.chars().find(|ch| watermark::is_quote(*ch)) else {
-		return dialogue_marks(line);
-	};
-	if !lead.chars().any(watermark::is_sign) {
-		return dialogue_marks(line);
-	}
-	let rest = &line[lead_end..];
-	// The closer need not be the last character: a line may close its speech
-	// and keep talking.
-	let closes = quote_counterpart(quote, true).is_some_and(|close| rest.contains(close));
-	// The closing marker names the family to keep, and it has to be the
-	// counterpart of the opener: a half-quoted line is not a quotation.
-	if !closes {
-		// The line closes on some other quote: keep a quote, the one that expects it.
-		if let Some(open) = line
-			.trim_end()
-			.chars()
-			.next_back()
-			.and_then(|close| quote_counterpart(close, false))
-		{
-			let mut out = String::from(open);
-			if lead.ends_with(' ') {
-				out.push(' ');
-			}
-			out.push_str(rest);
-			return out;
-		}
-		// The closer answered the quote we just threw away, so it would hang.
-		let kept = rest.trim_end();
-		let kept = match kept.chars().next_back() {
-			Some(ch) if !watermark::is_quote(ch) && watermark::matching_opener(ch).is_some() => {
-				kept.strip_suffix(ch).unwrap_or(kept)
-			}
-			_ => kept,
-		};
-		let mut out = String::from("\u{2014}");
-		if lead.ends_with(' ') {
-			out.push(' ');
-		}
-		out.push_str(kept);
-		return out;
-	}
-	let mut out = String::from(quote);
-	out.push_str(rest);
-	out
-}
-
-fn leading_sign_len(text: &str) -> usize {
-	text.len() - text.trim_start_matches(watermark::is_sign).len()
-}
-
-fn trailing_sign_start(text: &str) -> usize {
-	text.trim_end_matches(watermark::is_sign).len()
-}
-
-fn wrapped_text(line: &str, mark_end: usize) -> Option<String> {
-	let trimmed = line.trim_end();
-	let last = trimmed.chars().next_back()?;
-	if !watermark::is_sign(last) {
-		return None;
-	}
-	let close_start = trailing_sign_start(trimmed);
-	if close_start <= mark_end {
-		return None;
-	}
-	let inner = line[mark_end..close_start].trim();
-	// The spaces past the closing sign are outside the wrapping: they are the
-	// Markdown hard break, and dropping them joins the line to the next one.
-	(!inner.is_empty()).then(|| {
-		let mut out = String::from(inner);
-		out.push_str(&line[trimmed.len()..]);
-		out
-	})
-}
-
-/// The leading run of signs becomes an em dash, and a line that opens and
-/// closes with signs keeps only the prose between them.
-///
-/// These rules decide how a line reads as Markdown, not what the credit left
-/// behind, so they live here. `watermark::clean_line` still calls them: `strip`
-/// removes the leading sign run before any sentence is assembled, so a pass
-/// placed after the watermark step never sees the dash the rule must produce
-/// (40 of 360 corpus chapters lose their em dash that way).
-pub(crate) fn dialogue_marks(line: &str) -> String {
-	let mark_end = leading_sign_len(line);
-	if mark_end == 0 {
-		return line.into();
-	}
-	if let Some(inner) = wrapped_text(line, mark_end) {
-		return inner;
-	}
-	let mut start = mark_end;
-	loop {
-		let rest = &line[start..];
-		let trimmed = rest.trim_start();
-		let spaces = rest.len() - trimmed.len();
-		let end = leading_sign_len(trimmed);
-		if end == 0 {
-			start += spaces;
-			break;
-		}
-		start += spaces + end;
-	}
-	let rest = &line[start..];
-	let Some(first) = rest.chars().next() else {
-		return line.into();
-	};
-	if !watermark::is_prose_char(first) {
-		return line.into();
-	}
-	let mut out = String::from("\u{2014}");
-	if line[..start]
-		.chars()
-		.next_back()
-		.is_some_and(|ch| ch.is_whitespace())
-	{
-		out.push(' ');
-	}
-	out.push_str(rest);
-	out
-}
-
-fn dialogue_lines(text: &str) -> String {
-	let mut fenced = false;
-	text.lines()
-		.map(|line| {
-			// A fenced block is content: the fence toggles it, and the lines
-			// inside are read exactly as their author wrote them.
-			if line.trim_start().starts_with("```") {
-				fenced = !fenced;
-				return line.into();
-			}
-			if fenced {
-				line.into()
-			} else {
-				dialogue_marks(line)
-			}
-		})
-		.collect::<Vec<String>>()
-		.join("\n")
-}
-
 pub fn to_markdown(input: &str) -> String {
 	let mut pieces: Vec<String> = Vec::new();
 	let mut pending = String::default();
@@ -756,31 +605,24 @@ pub fn to_markdown(input: &str) -> String {
 	pieces.retain(|piece| !piece.is_empty());
 	let text = pieces.join("\n\n");
 	let text = if settings::hide_watermark() {
+		// A fence runs across the paragraphs of the document, so one `Fences`
+		// is stepped by every block, in the order the blocks were read.
+		let mut fences = lines::Fences::new();
 		blocks(&text)
 			.iter()
-			.map(|block| watermark::strip(block))
+			.map(|block| watermark::strip(block, &mut fences))
 			.filter(|block| !block.is_empty())
 			.collect::<Vec<String>>()
 			.join("\n\n")
 	} else {
 		text
 	};
-	dialogue_lines(&text).trim().into()
+	lines::dialogue_lines(&text).trim().into()
 }
 
 #[cfg(test)]
 mod tests {
 	use aidoku_test::aidoku_test;
-
-	/// The two trailing spaces of a Markdown hard break sit outside the
-	/// wrapping signs; a pass that removes the signs must not remove them.
-	/// An asterisk is Basic Latin prose, not a sign, so `*Hello*` is left
-	/// whole by the same rule.
-	#[aidoku_test]
-	fn a_wrapped_line_keeps_its_hard_break() {
-		assert_eq!(super::dialogue_marks("\u{276f}Hello\u{276f}  "), "Hello  ");
-		assert_eq!(super::dialogue_marks("*Hello*  "), "*Hello*  ");
-	}
 
 	/// A fenced code block is content, not dialogue: its lines are read
 	/// exactly as their author wrote them, signs included.
@@ -790,5 +632,24 @@ mod tests {
 		assert!(out.contains("* hello"), "got: {out:?}");
 		let out = super::to_markdown("<pre>\u{276f} hello</pre>");
 		assert!(out.contains("\u{276f} hello"), "got: {out:?}");
+	}
+
+	/// A blockquote is Markdown, not dialogue: `>` is Basic Latin prose, so it
+	/// is not a sign and the leading run never reaches it.
+	#[aidoku_test]
+	fn a_blockquote_keeps_its_marker() {
+		let out = super::to_markdown("<blockquote><p>Quoted line</p></blockquote>");
+		assert_eq!(out, "> Quoted line");
+		let out = super::to_markdown("<blockquote><p>\u{276f} quoted</p></blockquote>");
+		assert_eq!(out, "> \u{276f} quoted");
+	}
+
+	/// A code span that runs over several lines becomes a fence: read line by
+	/// line, a sign-leading line inside it would be rewritten, and a fence is
+	/// content to both passes.
+	#[aidoku_test]
+	fn multiline_inline_code_is_not_rewritten() {
+		let out = super::to_markdown("<p>text <code>a\n\u{276f} b</code></p>");
+		assert_eq!(out, "text \n\n```\na\n\u{276f} b\n```");
 	}
 }

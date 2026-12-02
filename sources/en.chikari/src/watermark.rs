@@ -1,8 +1,8 @@
 //! Match characters rather than wording: the injected credit rotates through Unicode look-alikes.
 //!
 //! `markdown.rs` calls `strip` once per paragraph when the `hide_watermark`
-//! setting is on. Three definitions carry every decision below: prose is the
-//! blocks `PROSE_BLOCKS` names plus the whitespace of any script; a sign is
+//! setting is on. The classes every decision below reads live in `lines.rs`:
+//! prose is the blocks it names plus the whitespace of any script; a sign is
 //! neither prose nor alphanumeric; a foreign character is outside prose and
 //! alphanumeric, which is how the credit spells itself.
 //!
@@ -17,10 +17,15 @@
 //!    the sentence beside it;
 //! 4. `clean_line` decides each sentence on its own: a site name takes the
 //!    sentence, plain prose stays, and a credit is cleaned word by word;
-//! 5. `strip` glues the kept sentences back together.
+//! 5. `strip` glues the kept sentences back together, and answers each line
+//!    of a fenced block with the line as it was written: a fence is content,
+//!    and `lines::Fences` is stepped by every line of the document, in order.
 //!
 //! The sign walls and the dialogue marks are decided line by line in
-//! `markdown.rs`, after this pass has run.
+//! `lines.rs`, after this pass has run: `clean_line` calls
+//! `lines::dialogue_line` first, because `strip` removes the leading sign run
+//! before any sentence is assembled, and a pass placed after this one would
+//! never see the dash the rule has to produce.
 //!
 //! Two constraints come from the corpus and look like bugs otherwise. A domain
 //! names its extension in full, so `focusboost.sh:` in a script log stays a
@@ -32,32 +37,11 @@
 
 use aidoku::alloc::{String, Vec};
 
-const PROSE_BLOCKS: &[(char, char)] = &[
-	('\u{0000}', '\u{007F}'), // Basic Latin
-	('\u{0080}', '\u{00FF}'), // Latin-1 Supplement
-	('\u{2000}', '\u{206F}'), // General Punctuation
-];
-
-const PAIRS: &[(char, char)] = &[
-	('(', ')'),
-	('[', ']'),
-	('{', '}'),
-	('<', '>'),
-	('\u{AB}', '\u{BB}'),
-	('\u{201A}', '\u{2018}'),
-	('\u{201E}', '\u{201C}'),
-	('\u{2018}', '\u{2019}'),
-	('\u{2045}', '\u{2046}'),
-	('\u{201C}', '\u{201D}'),
-	('\u{2039}', '\u{203A}'),
-];
+use crate::lines::{
+	Fences, dialogue_line, is_prose_char, is_quote, is_sign, matching_opener, pair_close,
+};
 
 const SPELLED_MIN_LETTERS: usize = 4;
-
-const QUOTES: &[char] = &[
-	'"', '\'', '\u{201C}', '\u{201D}', '\u{2018}', '\u{2019}', '\u{AB}', '\u{BB}', '\u{2039}',
-	'\u{203A}',
-];
 
 const SENTENCE_ENDS: &[char] = &[
 	'.', '!', '?', '\u{2026}', '\u{203C}', '\u{203D}', '\u{2047}', '\u{2048}', '\u{2049}',
@@ -70,21 +54,6 @@ const SENTENCE_PAUSES: &[char] = &[',', ';', ':'];
 
 /// A line break ends a line, so it never separates two words.
 const LINE_BREAKS: &[char] = &['\n', '\r'];
-
-/// Prose is the blocks of `PROSE_BLOCKS`, and whitespace from anywhere: a gap
-/// between two words is not a mark the credit left.
-pub(crate) fn is_prose_char(ch: char) -> bool {
-	ch.is_whitespace()
-		|| PROSE_BLOCKS
-			.iter()
-			.any(|(start, end)| (*start..=*end).contains(&ch))
-}
-
-/// A sign from another script: a bracket, a dash, a bullet. It is not prose,
-/// and it is not a letter either.
-pub(crate) fn is_sign(ch: char) -> bool {
-	!is_prose_char(ch) && !ch.is_alphanumeric()
-}
 
 /// A letter or digit from another script, which is what the credit spells
 /// itself with.
@@ -100,18 +69,6 @@ fn is_noisy(word: &str) -> bool {
 
 fn is_separator(ch: char) -> bool {
 	!ch.is_alphanumeric() && !LINE_BREAKS.contains(&ch)
-}
-
-pub(crate) fn is_quote(ch: char) -> bool {
-	QUOTES.contains(&ch)
-}
-
-pub(crate) fn pair_close(open: char) -> Option<char> {
-	PAIRS.iter().find(|pair| pair.0 == open).map(|pair| pair.1)
-}
-
-pub(crate) fn matching_opener(close: char) -> Option<char> {
-	PAIRS.iter().find(|pair| pair.1 == close).map(|pair| pair.0)
 }
 
 fn spelled_run(text: &[char], start: usize) -> Option<usize> {
@@ -596,7 +553,11 @@ fn has_broken_word(sentence: &str) -> bool {
 }
 
 fn clean_line(line: &str) -> Option<String> {
-	let dialogue = crate::markdown::dialogue_line(line);
+	let dialogue = dialogue_line(line);
+	// The spaces past the last word are a Markdown hard break. The sentence
+	// pass trims every sentence, so they are put back once the sentences are
+	// joined, or the renderer joins this line to the next one.
+	let trailing = &dialogue[dialogue.trim_end().len()..];
 	let cleaned = without_dead_pairs(&dialogue);
 	let line = cleaned.as_str();
 	if line.trim().is_empty() {
@@ -614,16 +575,64 @@ fn clean_line(line: &str) -> Option<String> {
 			parts.push(cleaned);
 		}
 	}
-	(!parts.is_empty()).then(|| parts.join(" "))
+	if parts.is_empty() {
+		return None;
+	}
+	let mut kept = parts.join(" ");
+	kept.push_str(trailing);
+	Some(kept)
 }
 
 /// Takes one block, not a document: the caller already split the text.
-pub(crate) fn strip(block: &str) -> String {
+/// `fences` belongs to the document, not to the block: a fence runs across
+/// the paragraphs, and both passes step the same one, line by line, in order.
+pub(crate) fn strip(block: &str, fences: &mut Fences) -> String {
 	let mut kept: Vec<String> = Vec::new();
 	for line in block.trim().lines() {
+		if fences.step(line) {
+			kept.push(line.into());
+			continue;
+		}
 		if let Some(cleaned) = clean_line(&strip_injected(line)) {
 			kept.push(cleaned);
 		}
 	}
 	kept.join("\n").trim_end().into()
+}
+
+#[cfg(test)]
+mod tests {
+	use aidoku_test::aidoku_test;
+
+	use crate::lines::Fences;
+
+	/// A fenced block is content: the watermark pass leaves every line of it
+	/// exactly as its author wrote it, signs included.
+	#[aidoku_test]
+	fn a_fenced_block_is_not_rewritten() {
+		let mut fences = Fences::new();
+		assert_eq!(
+			super::strip("```\n\u{276f} code\n```", &mut fences),
+			"```\n\u{276f} code\n```"
+		);
+	}
+
+	/// A fence runs across the paragraphs of a document, so the state belongs
+	/// to the document: a block that starts inside one stays inside it.
+	#[aidoku_test]
+	fn a_fence_runs_across_blocks() {
+		let mut fences = Fences::new();
+		assert_eq!(super::strip("```", &mut fences), "```");
+		assert_eq!(super::strip("\u{276f} code", &mut fences), "\u{276f} code");
+		assert_eq!(super::strip("```", &mut fences), "```");
+	}
+
+	/// The two trailing spaces of a Markdown hard break sit outside the
+	/// sentences: without them the renderer joins the line to the next one.
+	#[aidoku_test]
+	fn a_hard_break_survives_the_watermark_pass() {
+		let mut fences = Fences::new();
+		let out = super::strip("\u{276f}Hello\u{276f}  \nNext line", &mut fences);
+		assert_eq!(out, "Hello  \nNext line");
+	}
 }
