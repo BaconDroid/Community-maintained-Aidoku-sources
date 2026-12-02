@@ -18,13 +18,18 @@
 //! 4. `sentences` cuts what is left into sentences, so a credit can go without
 //!    the sentence beside it;
 //! 5. `clean_line` decides each sentence on its own: a site name takes the
-//!    sentence, plain prose stays, and a credit is cleaned word by word;
+//!    sentence, plain prose stays, and a credit is cleaned word by word.
+//!    A site name is a dot preceded by a domain character and followed by
+//!    at least three alphanumeric characters whose first one is lowercase,
+//!    read through the parentheses of a broken word: the text keeps them,
+//!    and a broken word takes its whole sentence;
 //! 6. `strip` glues the kept sentences back together.
 //!
-//! Two constraints come from the corpus and look like bugs otherwise. A domain
-//! names its extension in full, so `focusboost.sh:` in a script log stays a
-//! line of the story; and the extension of a real credit is styled like the
-//! rest of it, so a look-alike there still counts as a letter.
+//! Two constraints come from the corpus and look like bugs otherwise. An
+//! extension of two characters is a file name in the corpus, so
+//! `focusboost.sh:` in a script log stays a line of the story and three
+//! characters set the threshold; and the credit styles its own letters, so
+//! a look-alike in the extension counts as one and still names the address.
 //!
 //! This file is copied byte for byte into the other source: change one copy,
 //! copy it over, and check the two still match.
@@ -474,41 +479,27 @@ fn wrapped_text(line: &str, mark_end: usize) -> Option<String> {
 	(!inner.is_empty()).then(|| String::from(inner))
 }
 
-/// True when the sentence carries a domain-shaped token: a dot, a letter, a
-/// digit or a hyphen before it, and at least two lowercase letters after it,
-/// fewer than the label carries before the dot.
+/// True when the sentence carries a domain-shaped token: a dot preceded by a
+/// domain character, and followed by at least three alphanumeric characters
+/// whose first one is lowercase. The parentheses of a broken word are
+/// invisible here: the rule reads through them and the text keeps them. An
+/// uppercase letter after the dot begins a sentence (`offer.His`), it does
+/// not extend a name.
 fn has_domain(sentence: &str) -> bool {
-	let chars: Vec<char> = sentence.chars().collect();
+	let chars: Vec<char> = sentence
+		.chars()
+		.filter(|ch| !matches!(ch, '(' | ')'))
+		.collect();
 	(0..chars.len()).any(|at| {
 		chars[at] == '.'
-			&& at > 0 && is_prose_char(chars[at - 1])
-			&& is_domain_char(chars[at - 1])
-			&& {
-				let tail = chars
-					.iter()
-					.skip(at + 1)
-					.take_while(|ch| ch.is_ascii_lowercase())
-					.count();
-				let head = chars[..at]
-					.iter()
-					.rev()
-					.take_while(|ch| is_domain_char(**ch))
-					.count();
-				// The tail carries the extension. Three letters make it one, and a
-				// shorter one only counts when it ends the sentence there: a file
-				// name like `focusboost.sh:` is followed by more of the sentence.
-				// A slash right after the extension is a URL path
-				// (`freweovel.co/chapter-1.`), which names a domain before the
-				// file-name guard is asked; the credit styles its own letters, so
-				// a look-alike after the extension does not reopen the sentence
-				// either.
-				let rest = &chars[at + 1 + tail..];
-				tail > 1
-					&& tail < head && (rest.first() == Some(&'/')
-					|| tail > 2 || rest
-					.iter()
-					.all(|ch| SENTENCE_ENDS.contains(ch) || is_foreign(*ch)))
-			}
+			&& at > 0 && is_domain_char(chars[at - 1])
+			&& chars
+				.get(at + 1)
+				.is_some_and(|ch| ch.is_alphabetic() && ch.is_lowercase())
+			&& chars[at + 2..]
+				.iter()
+				.take_while(|ch| ch.is_alphanumeric())
+				.count() >= 2
 	})
 }
 
@@ -806,28 +797,92 @@ mod tests {
 		assert_eq!(cleaned, "it wasn't normal");
 	}
 
-	/// The credit styles the letters of its own extension, so a two-letter
-	/// extension still names a domain when a look-alike follows it.
+	/// The credit styles the letters of its own extension: a look-alike is
+	/// alphanumeric all the same, so the extension still names a domain.
 	#[aidoku_test]
 	fn a_styled_extension_still_names_a_domain() {
 		let cleaned = super::strip("The source of this c\u{1d4f8}ntent is freweovel.co\u{271}.");
 		assert_eq!(cleaned, "");
 	}
 
-	/// A URL closes its path with a slash, which is not the sentence end the
-	/// file-name guard waits for; the address is still a domain, unlike the
-	/// colon that makes `focusboost.sh:` a line of the story.
+	/// An extension names a domain from three letters on, anywhere in a line
+	/// of the story.
 	#[aidoku_test]
-	fn a_url_path_slash_does_not_hide_the_domain() {
-		let cleaned = super::strip("Read more at https://freweovel.co/.");
+	fn a_three_letter_extension_is_a_domain() {
+		let cleaned = super::strip("See novel-fire.xyz for more.");
 		assert_eq!(cleaned, "");
 	}
 
-	/// A URL path may end in a dot that is not the extension: the guard has to
-	/// read the address before it reads the file name.
+	/// The label may end on a letter the prose blocks do not hold: the dot
+	/// still opens the extension.
 	#[aidoku_test]
-	fn a_url_path_does_not_hide_the_domain() {
-		let cleaned = super::strip("Read more at https://freweovel.co/chapter-1.");
+	fn a_label_ending_in_a_foreign_letter_is_a_domain() {
+		let cleaned = super::strip(
+			"Follow curr\u{1d4b6}nt nov\u{1d4b6}ls on f\u{027e}ewe\u{0251}n\u{04b3}ve\u{026d}.com.",
+		);
+		assert_eq!(cleaned, "");
+	}
+
+	/// A dot followed by a capital begins a sentence; it does not extend the
+	/// word before it into a name.
+	#[aidoku_test]
+	fn a_capital_after_a_period_is_not_a_domain() {
+		let line = "he was in a rush and had no idea of the implications of the offer.His gut told him not to go";
+		assert_eq!(super::strip(line), line);
+	}
+
+	/// The parentheses around one letter of the label do not hide the
+	/// extension that follows it.
+	#[aidoku_test]
+	fn a_parenthesized_label_still_carries_its_extension() {
+		let cleaned = super::strip("This chapter is updated by fr(e)ew\u{1d4b6}bn(o)vel.com");
+		assert_eq!(cleaned, "");
+	}
+
+	/// The word a parenthesis broke takes its whole sentence; the parentheses
+	/// themselves are prose and stay in the text.
+	#[aidoku_test]
+	fn a_broken_word_takes_the_sentence() {
+		let cleaned = super::strip("The source of this content is fre(e)webnovel");
+		assert_eq!(cleaned, "");
+	}
+
+	/// A parenthesis that holds no broken word is prose: the line comes back
+	/// with it.
+	#[aidoku_test]
+	fn an_innocent_parenthesis_stays() {
+		let line = "He said (hello there) softly";
+		assert_eq!(super::strip(line), line);
+	}
+
+	/// A sequence of words in parentheses takes its sentence when one of the
+	/// words inside is broken.
+	#[aidoku_test]
+	fn a_parenthesized_sequence_with_a_broken_word_takes_the_sentence() {
+		let cleaned = super::strip("The site posted (read fre(e)webnovel here) daily");
+		assert_eq!(cleaned, "");
+	}
+
+	/// A dot the site wrapped in parentheses still opens the extension.
+	#[aidoku_test]
+	fn a_wrapped_dot_still_opens_the_extension() {
+		let cleaned = super::strip("New novel chapters are published on free(w)ebnovel(.)com");
+		assert_eq!(cleaned, "");
+	}
+
+	/// The bracket rule keeps its reach on the brackets the parentheses pass
+	/// does not touch.
+	#[aidoku_test]
+	fn a_square_bracketed_word_still_goes() {
+		let cleaned = super::strip("The source is fr[e]webnovel.");
+		assert_eq!(cleaned, "");
+	}
+
+	/// A wrap on the label's last letter sits between the word and the dot:
+	/// the rule reads through the parentheses and the address opens.
+	#[aidoku_test]
+	fn a_wrap_before_the_dot_still_leaves_an_address() {
+		let cleaned = super::strip("This chapter is updat\u{1d4b6}d by fre(e)webnov(l).com");
 		assert_eq!(cleaned, "");
 	}
 }
