@@ -39,8 +39,10 @@
 //! Two constraints come from the corpus and look like bugs otherwise. An
 //! extension of two characters is a file name in the corpus, so
 //! `focusboost.sh:` in a script log stays a line of the story and three
-//! characters set the threshold; and the credit styles its own letters, so
-//! a look-alike in the extension counts as one and still names the address.
+//! characters set the threshold - unless a slash follows the extension,
+//! which is a URL path and names the address before the guard is asked;
+//! and the credit styles its own letters, so a look-alike in the extension
+//! counts as one and still names the address.
 //!
 //! This file is copied byte for byte into the other source: change one copy,
 //! copy it over, and check the two still match.
@@ -502,10 +504,16 @@ fn has_domain(sentence: &str) -> bool {
 			&& chars
 				.get(at + 1)
 				.is_some_and(|ch| ch.is_alphabetic() && ch.is_lowercase())
-			&& chars[at + 2..]
-				.iter()
-				.take_while(|ch| ch.is_alphanumeric())
-				.count() >= 2
+			&& {
+				// Three characters name an extension, two only when a slash
+				// follows: `co/chapter-1` is a URL path, `sh:` in
+				// `focusboost.sh:` is a file name and stays.
+				let tail = chars[at + 2..]
+					.iter()
+					.take_while(|ch| ch.is_alphanumeric())
+					.count();
+				tail >= 2 || (tail >= 1 && chars.get(at + 2 + tail) == Some(&'/'))
+			}
 	})
 }
 
@@ -907,5 +915,22 @@ mod tests {
 	fn a_group_with_a_foreign_letter_leaves_whole() {
 		let cleaned = super::strip("He said (on N\u{43e}v\u{435}l\u{1d692}ght) now");
 		assert_eq!(cleaned, "He said now");
+	}
+
+	/// A URL closes its path with a slash, which is not the sentence end the
+	/// file-name guard waits for; the address is still a domain, unlike the
+	/// colon that makes `focusboost.sh:` a line of the story.
+	#[aidoku_test]
+	fn a_url_path_slash_does_not_hide_the_domain() {
+		let cleaned = super::strip("Read more at https://freweovel.co/.");
+		assert_eq!(cleaned, "");
+	}
+
+	/// A URL path may end in a dot that is not the extension: the guard has to
+	/// read the address before it reads the file name.
+	#[aidoku_test]
+	fn a_url_path_does_not_hide_the_domain() {
+		let cleaned = super::strip("Read more at https://freweovel.co/chapter-1.");
+		assert_eq!(cleaned, "");
 	}
 }
