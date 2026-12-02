@@ -99,10 +99,6 @@ fn fence_run(line: &str) -> Option<(char, usize, &str)> {
 }
 
 impl Fences {
-	pub(crate) fn new() -> Self {
-		Self::default()
-	}
-
 	/// Step one line, in document order, and answer whether the line is code:
 	/// a fence marker, or a line inside a fence. A fence closes only on a run
 	/// of its own marker, at least as wide as the run that opened it, with
@@ -281,7 +277,7 @@ fn dialogue_marks(line: &str) -> String {
 /// Decide every line of a finished document, in order. A line inside a fence
 /// is content and comes back untouched, fence markers included.
 pub(crate) fn dialogue_lines(text: &str) -> String {
-	let mut fences = Fences::new();
+	let mut fences = Fences::default();
 	text.lines()
 		.map(|line| {
 			if fences.step(line) {
@@ -343,7 +339,7 @@ mod tests {
 	/// prose that starts with inline code does not open a fence.
 	#[aidoku_test]
 	fn a_line_of_inline_code_is_not_a_fence() {
-		let mut fences = super::Fences::new();
+		let mut fences = super::Fences::default();
 		assert!(!fences.step("```inline code```"));
 	}
 }

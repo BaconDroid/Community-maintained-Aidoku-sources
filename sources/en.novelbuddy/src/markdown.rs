@@ -607,7 +607,7 @@ pub fn to_markdown(input: &str) -> String {
 	let text = if settings::hide_watermark() {
 		// A fence runs across the paragraphs of the document, so one `Fences`
 		// is stepped by every block, in the order the blocks were read.
-		let mut fences = lines::Fences::new();
+		let mut fences = lines::Fences::default();
 		blocks(&text)
 			.iter()
 			.map(|block| watermark::strip(block, &mut fences))

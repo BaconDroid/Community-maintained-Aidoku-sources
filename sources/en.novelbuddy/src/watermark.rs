@@ -610,7 +610,7 @@ mod tests {
 	/// exactly as its author wrote it, signs included.
 	#[aidoku_test]
 	fn a_fenced_block_is_not_rewritten() {
-		let mut fences = Fences::new();
+		let mut fences = Fences::default();
 		assert_eq!(
 			super::strip("```\n\u{276f} code\n```", &mut fences),
 			"```\n\u{276f} code\n```"
@@ -621,7 +621,7 @@ mod tests {
 	/// to the document: a block that starts inside one stays inside it.
 	#[aidoku_test]
 	fn a_fence_runs_across_blocks() {
-		let mut fences = Fences::new();
+		let mut fences = Fences::default();
 		assert_eq!(super::strip("```", &mut fences), "```");
 		assert_eq!(super::strip("\u{276f} code", &mut fences), "\u{276f} code");
 		assert_eq!(super::strip("```", &mut fences), "```");
@@ -631,7 +631,7 @@ mod tests {
 	/// sentences: without them the renderer joins the line to the next one.
 	#[aidoku_test]
 	fn a_hard_break_survives_the_watermark_pass() {
-		let mut fences = Fences::new();
+		let mut fences = Fences::default();
 		let out = super::strip("\u{276f}Hello\u{276f}  \nNext line", &mut fences);
 		assert_eq!(out, "Hello  \nNext line");
 	}
