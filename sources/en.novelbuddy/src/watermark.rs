@@ -527,76 +527,6 @@ fn bracket_close(open: char) -> Option<char> {
 	}
 	pair_close(open)
 }
-fn matching_pair_index(
-	chars: &[char],
-	indices: impl Iterator<Item = usize>,
-	first: char,
-	second: char,
-) -> Option<usize> {
-	let mut depth = 0usize;
-	for index in indices {
-		if chars[index] == first {
-			depth += 1;
-		} else if chars[index] == second {
-			depth = depth.saturating_sub(1);
-			if depth == 0 {
-				return Some(index);
-			}
-		}
-	}
-	None
-}
-/// The bracket group that touches a token holding a letter from another script:
-/// after it, before it, or glued to it. A credit often names itself again in
-/// that bracket, and the words there are prose, so the word-by-word pass would
-/// keep them and leave a fragment behind.
-fn touching_bracket(chars: &[char]) -> Option<(usize, usize)> {
-	let mut at = 0;
-	while at < chars.len() {
-		if chars[at].is_whitespace() {
-			at += 1;
-			continue;
-		}
-		let start = at;
-		while at < chars.len() && !chars[at].is_whitespace() && bracket_close(chars[at]).is_none() {
-			at += 1;
-		}
-		if at == start {
-			at += 1;
-			continue;
-		}
-		if !chars[start..at].iter().copied().any(is_foreign) {
-			continue;
-		}
-		let mut probe = at;
-		while probe < chars.len() && (chars[probe].is_whitespace() || is_sign(chars[probe])) {
-			probe += 1;
-		}
-		// The scan stops at the end of the line: a bracket that is never closed
-		// answers "no pair" instead of running past the slice.
-		if let Some(open) = chars.get(probe).copied()
-			&& let Some(close) = bracket_close(open)
-			&& let Some(end) = matching_pair_index(chars, probe..chars.len(), open, close)
-		{
-			return Some((probe, end + 1));
-		}
-		let mut back = start;
-		while back > 0 && (chars[back - 1].is_whitespace() || is_sign(chars[back - 1])) {
-			back -= 1;
-		}
-		if back == 0 || !chars[back - 1].is_whitespace() {
-			continue;
-		}
-		let closer = chars[back - 1];
-		let Some(open) = matching_opener(closer) else {
-			continue;
-		};
-		if let Some(start) = matching_pair_index(chars, (0..back).rev(), closer, open) {
-			return Some((start, back));
-		}
-	}
-	None
-}
 
 /// A single glyph between parentheses is the text quoting a character, not a
 /// credit spelling itself, so the word keeps its shape.
@@ -675,14 +605,6 @@ fn clean_credit_sentence(text: &str) -> Option<String> {
 	// A sign is decoration: it goes and the word stays. A run of signs between
 	// two letters becomes one space, so the words it separated stay two words.
 	// A letter from another script is the credit's own spelling: the word goes.
-	// A credit often names itself again in a bracket right after its own
-	// spelling. The words there are prose, so they have to go before the
-	// word-by-word pass decides to keep them.
-	let mut text: Vec<char> = text.chars().collect();
-	while let Some((start, end)) = touching_bracket(&text) {
-		text.drain(start..end);
-	}
-	let text: String = text.into_iter().collect();
 	let words = strip_marked_word(&text.split_whitespace().collect::<Vec<&str>>());
 	let mut kept: Vec<String> = Vec::new();
 	for word in &words {
