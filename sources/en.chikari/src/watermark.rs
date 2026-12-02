@@ -13,9 +13,8 @@
 //!    starts on a letter outside any word with a separator after it, and reads
 //!    letter by letter from there: never two letters together, one gap width
 //!    through the whole run - all blank or all not -, no bracket inside it,
-//!    and four letters and four separators at the least. It only counts with
-//!    a mark on each side; the gap it leaves snaps to one space or a step of
-//!    four, so indentation keeps its rung;
+//!    and four letters and four separators at the least. The gap it leaves
+//!    snaps to one space or a step of four, so indentation keeps its rung;
 //! 2. `clean_line` decides each sentence on its own: a site name takes the
 //!    sentence and plain prose stays. A site name is a dot preceded by a label
 //!    of at least three domain characters and followed by at least three
@@ -28,13 +27,13 @@
 //! Set aside beside the two detections, they run between steps 1 and 2 and
 //! stay as they are: `dialogue_line` keeps the quote a dialogue line opens
 //! with, and leaves an em dash where the marks answer nothing;
-//! `without_dead_pairs` takes a note the site hangs on the signs beside a
-//! bracket group - a sign beside names it, and a letter inside makes it
-//! words; a URL in the content takes the group; and a foreign letter
-//! takes it whole, parentheses included. `sentences` cuts what is left into
-//! sentences, so a credit can go without the sentence beside it; and
-//! `clean_credit_sentence` takes a credit that spells itself in one word,
-//! mark by mark.
+//! `without_dead_pairs` takes a note the site hangs on a bracket group -
+//! a sign beside names it, the credit's own spelling beside it names it
+//! too, and a letter inside makes it words; a URL in the content takes the
+//! group; and a foreign letter takes it whole, parentheses included.
+//! `sentences` cuts what is left into sentences, so a credit can go
+//! without the sentence beside it; and `clean_credit_sentence` takes a
+//! credit that spells itself in one word, mark by mark.
 //!
 //! Two constraints come from the corpus and look like bugs otherwise. An
 //! extension of two characters is a file name in the corpus, so
@@ -249,13 +248,6 @@ fn strip_injected(markdown: &str) -> String {
 		};
 		let left = count_marks(output.chars().rev());
 		let right = count_marks(text[span..].iter().copied());
-		// A credit wears marks on both sides of the letters it spells. Without a
-		// mark on each side, the run is prose that happens to hold separators.
-		if left == 0 || right == 0 {
-			output.push(text[index]);
-			index += 1;
-			continue;
-		}
 		for _ in 0..left {
 			output.pop();
 		}
@@ -309,6 +301,30 @@ fn sentences(text: &str) -> Vec<String> {
 	out
 }
 
+/// The first word past the marks and spaces on one side of a bracket group,
+/// letters from another script and all: that word is the credit the note
+/// hangs on, whether the group touches it or keeps a space.
+fn credit_beside(text: &[char], mut index: isize, step: isize) -> bool {
+	loop {
+		let Some(ch) = usize::try_from(index).ok().and_then(|at| text.get(at)) else {
+			return false;
+		};
+		if ch.is_alphanumeric() {
+			break;
+		}
+		index += step;
+	}
+	let mut foreign = false;
+	while let Some(ch) = usize::try_from(index).ok().and_then(|at| text.get(at)) {
+		if !ch.is_alphanumeric() {
+			break;
+		}
+		foreign |= is_foreign(*ch);
+		index += step;
+	}
+	foreign
+}
+
 fn without_dead_pairs(line: &str) -> String {
 	let mut text: Vec<char> = line.chars().collect();
 	loop {
@@ -347,8 +363,15 @@ fn without_dead_pairs(line: &str) -> String {
 			while right < text.len() && text[right].is_whitespace() {
 				right += 1;
 			}
+			// A single letter between the brackets is a word the site broke to
+			// dodge filters: the broken-word rule owns it, and a credit beside
+			// it is the spelling the word is made of, not a note's hang.
+			let wedged = close_at == open + 2;
 			let beside = (left > 0 && is_sign(text[left - 1]))
-				|| (right < text.len() && is_sign(text[right]));
+				|| (right < text.len() && is_sign(text[right]))
+				|| (!wedged
+					&& (credit_beside(&text, left as isize - 1, -1)
+						|| credit_beside(&text, right as isize, 1)));
 			// A URL inside the group names it as well: a word sequence is not
 			// a sentence, so the group goes and the sentence stays around it.
 			// A foreign letter in the content is the credit's own spelling:
@@ -915,6 +938,32 @@ mod tests {
 	fn a_group_with_a_foreign_letter_leaves_whole() {
 		let cleaned = super::strip("He said (on N\u{43e}v\u{435}l\u{1d692}ght) now");
 		assert_eq!(cleaned, "He said now");
+	}
+
+	/// The note hangs on the credit's spelling: marks and spaces between the
+	/// two, or none at all, and the group leaves with the note inside it.
+	#[aidoku_test]
+	fn a_note_beside_the_credit_goes_with_its_group() {
+		let cleaned = super::strip(
+			"I * N\u{43e}\u{432}\u{435}\u{43b}\u{3b9}ght * (Continue reading) was going to have a headache again for a while.",
+		);
+		assert_eq!(cleaned, "I was going to have a headache again for a while.");
+		let glued = super::strip(
+			"I recognize myself, and that is N\u{43e}\u{432}\u{435}\u{43b}\u{3b9}ght(Original source) enough",
+		);
+		assert_eq!(glued, "I recognize myself, and that is enough");
+	}
+
+	/// The run needs no marks around it: four letters with four separators
+	/// are the spelling wherever the line puts them, at its start or its end.
+	#[aidoku_test]
+	fn an_unmarked_spelled_credit_goes() {
+		assert_eq!(
+			super::strip("it wasn't N  v  l  i  g  h  t normal"),
+			"it wasn't normal"
+		);
+		assert_eq!(super::strip("N  v  l  i  g  h  t was here"), "was here");
+		assert_eq!(super::strip("it wasn't N  v  l  i  g  h  t"), "it wasn't");
 	}
 
 	/// A URL closes its path with a slash, which is not the sentence end the
