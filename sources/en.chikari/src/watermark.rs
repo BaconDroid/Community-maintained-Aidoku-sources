@@ -87,6 +87,8 @@ const SENTENCE_ENDS: &[char] = &[
 /// A line break ends a line, so it never separates two words.
 const LINE_BREAKS: &[char] = &['\n', '\r'];
 
+// -- primitives --
+
 /// Prose is the blocks of `PROSE_BLOCKS`, and whitespace from anywhere: a gap
 /// between two words is not a mark the credit left.
 fn is_prose_char(ch: char) -> bool {
@@ -130,32 +132,49 @@ fn matching_opener(close: char) -> Option<char> {
 	PAIRS.iter().find(|pair| pair.1 == close).map(|pair| pair.0)
 }
 
-/// The other half of a quotation mark: an ASCII quote closes on itself, every
-/// other quote takes its counterpart from `PAIRS`. The direction matters: an
-/// opener is paired with its closer, a closer with its opener, and the two
-/// answers differ for `\u{201C}` or `\u{AB}`.
-fn quote_counterpart(quote: char, from_opener: bool) -> Option<char> {
-	if !is_quote(quote) {
+/// The closer of a bracket, never of a quote: a quoted line is speech to keep,
+/// and the dead-pair rule reads the same distinction from the same list.
+fn bracket_close(open: char) -> Option<char> {
+	if is_quote(open) {
 		return None;
 	}
-	if quote.is_ascii() {
-		return Some(quote);
-	}
-	if from_opener {
-		pair_close(quote)
-	} else {
-		matching_opener(quote)
-	}
+	pair_close(open)
 }
 
-/// How many bytes the leading run of signs takes.
-fn leading_sign_len(text: &str) -> usize {
-	text.len() - text.trim_start_matches(is_sign).len()
+/// A label of a domain: letters, digits and hyphens, as in `novel-fire`.
+fn is_domain_char(ch: char) -> bool {
+	ch.is_alphanumeric() || ch == '-'
 }
 
-/// Where the trailing run of signs starts.
-fn trailing_sign_start(text: &str) -> usize {
-	text.trim_end_matches(is_sign).len()
+/// A mark the credit puts around its word: neither a letter nor a digit, nor
+/// the punctuation a sentence keeps.
+fn is_credit_mark(ch: char) -> bool {
+	!ch.is_alphanumeric() && !SENTENCE_ENDS.contains(&ch) && !matches!(ch, ',' | ';' | ':')
+}
+
+/// A token that carries at least one credit mark and no letter or digit: `#`,
+/// `***`, or a mark still holding the sentence's punctuation, as `#.` does.
+/// A bare `,` or `.` is the sentence's, not the credit's.
+fn is_mark_token(word: &str) -> bool {
+	word.chars().all(|ch| !ch.is_alphanumeric()) && word.chars().any(is_credit_mark)
+}
+
+/// The marks a credit left on one side, past the spaces that touch it.
+fn count_marks(side: impl Iterator<Item = char>) -> usize {
+	let mut count = 0;
+	let mut seen = false;
+	for ch in side {
+		if ch == ' ' && !seen {
+			count += 1;
+			continue;
+		}
+		if ch.is_whitespace() || ch.is_alphanumeric() {
+			break;
+		}
+		seen = true;
+		count += 1;
+	}
+	count
 }
 
 fn spelled_run(text: &[char], start: usize) -> Option<usize> {
@@ -218,23 +237,186 @@ fn spelled_run(text: &[char], start: usize) -> Option<usize> {
 	(letters >= SPELLED_MIN_LETTERS && separators >= SPELLED_MIN_SEPARATORS).then_some(end)
 }
 
-/// The marks a credit left on one side, past the spaces that touch it.
-fn count_marks(side: impl Iterator<Item = char>) -> usize {
-	let mut count = 0;
-	let mut seen = false;
-	for ch in side {
-		if ch == ' ' && !seen {
-			count += 1;
-			continue;
+/// A credit wears marks on both sides of its word. With a mark on each side they
+/// are its own and leave with it; with one side bare, the mark belongs to the
+/// text and stays. The counts need not agree: `##` before and `#` after is still
+/// one credit.
+fn strip_marked_word(words: &[&str]) -> Vec<String> {
+	let mut kept: Vec<String> = Vec::new();
+	let mut at = 0;
+	while at < words.len() {
+		let word = words[at];
+		at += 1;
+		if word.chars().any(is_foreign) {
+			let left = kept
+				.iter()
+				.rev()
+				.take_while(|mark| is_mark_token(mark))
+				.count();
+			let right = words[at..]
+				.iter()
+				.take_while(|mark| is_mark_token(mark))
+				.count();
+			if left > 0 && right > 0 {
+				kept.truncate(kept.len() - left);
+				// A mark token can carry the sentence's own punctuation, as `#.`
+				// does. It is not a mark and comes back against the last word.
+				let kept_punctuation: String = words[at..at + right]
+					.iter()
+					.flat_map(|mark| mark.chars())
+					.filter(|ch| !is_credit_mark(*ch))
+					.collect();
+				at += right;
+				if let Some(last) = kept.last_mut() {
+					last.push_str(&kept_punctuation);
+				}
+				continue;
+			}
 		}
-		if ch.is_whitespace() || ch.is_alphanumeric() {
+		kept.push(word.into());
+	}
+	kept
+}
+
+// -- step 0: dialogue (markdown) --
+
+/// How many bytes the leading run of signs takes.
+fn leading_sign_len(text: &str) -> usize {
+	text.len() - text.trim_start_matches(is_sign).len()
+}
+
+/// Where the trailing run of signs starts.
+fn trailing_sign_start(text: &str) -> usize {
+	text.trim_end_matches(is_sign).len()
+}
+
+/// The other half of a quotation mark: an ASCII quote closes on itself, every
+/// other quote takes its counterpart from `PAIRS`. The direction matters: an
+/// opener is paired with its closer, a closer with its opener, and the two
+/// answers differ for `\u{201C}` or `\u{AB}`.
+fn quote_counterpart(quote: char, from_opener: bool) -> Option<char> {
+	if !is_quote(quote) {
+		return None;
+	}
+	if quote.is_ascii() {
+		return Some(quote);
+	}
+	if from_opener {
+		pair_close(quote)
+	} else {
+		matching_opener(quote)
+	}
+}
+
+fn wrapped_text(line: &str, mark_end: usize) -> Option<String> {
+	let trimmed = line.trim_end();
+	let last = trimmed.chars().next_back()?;
+	if !is_sign(last) {
+		return None;
+	}
+	let close_start = trailing_sign_start(trimmed);
+	if close_start <= mark_end {
+		return None;
+	}
+	let inner = line[mark_end..close_start].trim();
+	(!inner.is_empty()).then(|| String::from(inner))
+}
+
+fn dialogue_marks(line: &str) -> String {
+	let mark_end = leading_sign_len(line);
+	if mark_end == 0 {
+		return line.into();
+	}
+	if let Some(inner) = wrapped_text(line, mark_end) {
+		return inner;
+	}
+	let mut start = mark_end;
+	loop {
+		let rest = &line[start..];
+		let trimmed = rest.trim_start();
+		let spaces = rest.len() - trimmed.len();
+		let end = leading_sign_len(trimmed);
+		if end == 0 {
+			start += spaces;
 			break;
 		}
-		seen = true;
-		count += 1;
+		start += spaces + end;
 	}
-	count
+	let rest = &line[start..];
+	let Some(first) = rest.chars().next() else {
+		return line.into();
+	};
+	if !is_prose_char(first) {
+		return line.into();
+	}
+	let mut out = String::from("\u{2014}");
+	if line[..start]
+		.chars()
+		.next_back()
+		.is_some_and(|ch| ch.is_whitespace())
+	{
+		out.push(' ');
+	}
+	out.push_str(rest);
+	out
 }
+
+/// A quote may front the marks of a dialogue line: it is set aside so the marks
+/// are still read as the opener, then put back in front of the result.
+fn dialogue_line(line: &str) -> String {
+	let lead_end = line.len()
+		- line
+			.trim_start_matches(|ch| is_sign(ch) || is_quote(ch) || ch == ' ')
+			.len();
+	let lead = &line[..lead_end];
+	let Some(quote) = lead.chars().find(|ch| is_quote(*ch)) else {
+		return dialogue_marks(line);
+	};
+	if !lead.chars().any(is_sign) {
+		return dialogue_marks(line);
+	}
+	let rest = &line[lead_end..];
+	// The closer need not be the last character: a line may close its speech
+	// and keep talking.
+	let closes = quote_counterpart(quote, true).is_some_and(|close| rest.contains(close));
+	// The closing marker names the family to keep, and it has to be the
+	// counterpart of the opener: a half-quoted line is not a quotation.
+	if !closes {
+		// The line closes on some other quote: keep a quote, the one that expects it.
+		if let Some(open) = line
+			.trim_end()
+			.chars()
+			.next_back()
+			.and_then(|close| quote_counterpart(close, false))
+		{
+			let mut out = String::from(open);
+			if lead.ends_with(' ') {
+				out.push(' ');
+			}
+			out.push_str(rest);
+			return out;
+		}
+		// The closer answered the quote we just threw away, so it would hang.
+		let kept = rest.trim_end();
+		let kept = match kept.chars().next_back() {
+			Some(ch) if !is_quote(ch) && matching_opener(ch).is_some() => {
+				kept.strip_suffix(ch).unwrap_or(kept)
+			}
+			_ => kept,
+		};
+		let mut out = String::from("\u{2014}");
+		if lead.ends_with(' ') {
+			out.push(' ');
+		}
+		out.push_str(kept);
+		return out;
+	}
+	let mut out = String::from(quote);
+	out.push_str(rest);
+	out
+}
+
+// -- level: word --
 
 fn strip_injected(markdown: &str) -> String {
 	let text: Vec<char> = markdown.chars().collect();
@@ -274,32 +456,7 @@ fn strip_injected(markdown: &str) -> String {
 	output
 }
 
-fn sentences(text: &str) -> Vec<String> {
-	let chars: Vec<char> = text.chars().collect();
-	let mut out: Vec<String> = Vec::new();
-	let mut start = 0;
-	for (index, ch) in chars.iter().enumerate() {
-		if !SENTENCE_ENDS.contains(ch) {
-			continue;
-		}
-		let mut end = index + 1;
-		while end < chars.len() && matching_opener(chars[end]).is_some() {
-			end += 1;
-		}
-		let mut next = end;
-		while next < chars.len() && chars[next].is_whitespace() {
-			next += 1;
-		}
-		if next > end {
-			out.push(chars[start..end].iter().collect());
-			start = next;
-		}
-	}
-	if start < chars.len() {
-		out.push(chars[start..].iter().collect());
-	}
-	out
-}
+// -- level: bracket group --
 
 /// The first word past the marks and spaces on one side of a bracket group,
 /// letters from another script and all: that word is the credit the note
@@ -398,112 +555,33 @@ fn without_dead_pairs(line: &str) -> String {
 	text.into_iter().collect()
 }
 
-/// A quote may front the marks of a dialogue line: it is set aside so the marks
-/// are still read as the opener, then put back in front of the result.
-fn dialogue_line(line: &str) -> String {
-	let lead_end = line.len()
-		- line
-			.trim_start_matches(|ch| is_sign(ch) || is_quote(ch) || ch == ' ')
-			.len();
-	let lead = &line[..lead_end];
-	let Some(quote) = lead.chars().find(|ch| is_quote(*ch)) else {
-		return dialogue_marks(line);
-	};
-	if !lead.chars().any(is_sign) {
-		return dialogue_marks(line);
-	}
-	let rest = &line[lead_end..];
-	// The closer need not be the last character: a line may close its speech
-	// and keep talking.
-	let closes = quote_counterpart(quote, true).is_some_and(|close| rest.contains(close));
-	// The closing marker names the family to keep, and it has to be the
-	// counterpart of the opener: a half-quoted line is not a quotation.
-	if !closes {
-		// The line closes on some other quote: keep a quote, the one that expects it.
-		if let Some(open) = line
-			.trim_end()
-			.chars()
-			.next_back()
-			.and_then(|close| quote_counterpart(close, false))
-		{
-			let mut out = String::from(open);
-			if lead.ends_with(' ') {
-				out.push(' ');
-			}
-			out.push_str(rest);
-			return out;
-		}
-		// The closer answered the quote we just threw away, so it would hang.
-		let kept = rest.trim_end();
-		let kept = match kept.chars().next_back() {
-			Some(ch) if !is_quote(ch) && matching_opener(ch).is_some() => {
-				kept.strip_suffix(ch).unwrap_or(kept)
-			}
-			_ => kept,
-		};
-		let mut out = String::from("\u{2014}");
-		if lead.ends_with(' ') {
-			out.push(' ');
-		}
-		out.push_str(kept);
-		return out;
-	}
-	let mut out = String::from(quote);
-	out.push_str(rest);
-	out
-}
+// -- level: sentence --
 
-fn dialogue_marks(line: &str) -> String {
-	let mark_end = leading_sign_len(line);
-	if mark_end == 0 {
-		return line.into();
-	}
-	if let Some(inner) = wrapped_text(line, mark_end) {
-		return inner;
-	}
-	let mut start = mark_end;
-	loop {
-		let rest = &line[start..];
-		let trimmed = rest.trim_start();
-		let spaces = rest.len() - trimmed.len();
-		let end = leading_sign_len(trimmed);
-		if end == 0 {
-			start += spaces;
-			break;
+fn sentences(text: &str) -> Vec<String> {
+	let chars: Vec<char> = text.chars().collect();
+	let mut out: Vec<String> = Vec::new();
+	let mut start = 0;
+	for (index, ch) in chars.iter().enumerate() {
+		if !SENTENCE_ENDS.contains(ch) {
+			continue;
 		}
-		start += spaces + end;
+		let mut end = index + 1;
+		while end < chars.len() && matching_opener(chars[end]).is_some() {
+			end += 1;
+		}
+		let mut next = end;
+		while next < chars.len() && chars[next].is_whitespace() {
+			next += 1;
+		}
+		if next > end {
+			out.push(chars[start..end].iter().collect());
+			start = next;
+		}
 	}
-	let rest = &line[start..];
-	let Some(first) = rest.chars().next() else {
-		return line.into();
-	};
-	if !is_prose_char(first) {
-		return line.into();
+	if start < chars.len() {
+		out.push(chars[start..].iter().collect());
 	}
-	let mut out = String::from("\u{2014}");
-	if line[..start]
-		.chars()
-		.next_back()
-		.is_some_and(|ch| ch.is_whitespace())
-	{
-		out.push(' ');
-	}
-	out.push_str(rest);
 	out
-}
-
-fn wrapped_text(line: &str, mark_end: usize) -> Option<String> {
-	let trimmed = line.trim_end();
-	let last = trimmed.chars().next_back()?;
-	if !is_sign(last) {
-		return None;
-	}
-	let close_start = trailing_sign_start(trimmed);
-	if close_start <= mark_end {
-		return None;
-	}
-	let inner = line[mark_end..close_start].trim();
-	(!inner.is_empty()).then(|| String::from(inner))
 }
 
 /// True when the sentence carries a domain-shaped token: a dot with a label
@@ -540,72 +618,30 @@ fn has_domain(sentence: &str) -> bool {
 	})
 }
 
-/// A label of a domain: letters, digits and hyphens, as in `novel-fire`.
-fn is_domain_char(ch: char) -> bool {
-	ch.is_alphanumeric() || ch == '-'
-}
-
-/// The closer of a bracket, never of a quote: a quoted line is speech to keep,
-/// and the dead-pair rule reads the same distinction from the same list.
-fn bracket_close(open: char) -> Option<char> {
-	if is_quote(open) {
-		return None;
+/// A letter wrapped in parentheses inside a word is a site name broken up to
+/// dodge filters: `fr(e)webnovel` spells a domain, it is not prose.
+/// A bracket that opens or closes a word: every neighbour that exists is a letter,
+/// and at least one neighbour exists. A digit or a space beside it is a stat line
+/// or a detached parenthesis, not a domain broken up to dodge filters.
+fn bracket_inside_word(chars: &[char], at: usize, close: char) -> bool {
+	if chars.get(at + 2) != Some(&close) {
+		return false;
 	}
-	pair_close(open)
+	let left = at.checked_sub(1).and_then(|index| chars.get(index));
+	let right = chars.get(at + 3);
+	(left.is_some() || right.is_some())
+		&& left.is_none_or(|ch| ch.is_alphabetic())
+		&& right.is_none_or(|ch| ch.is_alphabetic())
+		&& !chars.iter().any(|ch| ch.is_numeric())
 }
 
-/// A credit wears marks on both sides of its word. With a mark on each side they
-/// are its own and leave with it; with one side bare, the mark belongs to the
-/// text and stays. The counts need not agree: `##` before and `#` after is still
-/// one credit.
-fn strip_marked_word(words: &[&str]) -> Vec<String> {
-	let mut kept: Vec<String> = Vec::new();
-	let mut at = 0;
-	while at < words.len() {
-		let word = words[at];
-		at += 1;
-		if word.chars().any(is_foreign) {
-			let left = kept
-				.iter()
-				.rev()
-				.take_while(|mark| is_mark_token(mark))
-				.count();
-			let right = words[at..]
-				.iter()
-				.take_while(|mark| is_mark_token(mark))
-				.count();
-			if left > 0 && right > 0 {
-				kept.truncate(kept.len() - left);
-				// A mark token can carry the sentence's own punctuation, as `#.`
-				// does. It is not a mark and comes back against the last word.
-				let kept_punctuation: String = words[at..at + right]
-					.iter()
-					.flat_map(|mark| mark.chars())
-					.filter(|ch| !is_credit_mark(*ch))
-					.collect();
-				at += right;
-				if let Some(last) = kept.last_mut() {
-					last.push_str(&kept_punctuation);
-				}
-				continue;
-			}
-		}
-		kept.push(word.into());
-	}
-	kept
-}
-
-/// A mark the credit puts around its word: neither a letter nor a digit, nor
-/// the punctuation a sentence keeps.
-fn is_credit_mark(ch: char) -> bool {
-	!ch.is_alphanumeric() && !SENTENCE_ENDS.contains(&ch) && !matches!(ch, ',' | ';' | ':')
-}
-
-/// A token that carries at least one credit mark and no letter or digit: `#`,
-/// `***`, or a mark still holding the sentence's punctuation, as `#.` does.
-/// A bare `,` or `.` is the sentence's, not the credit's.
-fn is_mark_token(word: &str) -> bool {
-	word.chars().all(|ch| !ch.is_alphanumeric()) && word.chars().any(is_credit_mark)
+fn has_broken_word(sentence: &str) -> bool {
+	sentence.split_whitespace().any(|word| {
+		let chars: Vec<char> = word.chars().collect();
+		chars.iter().enumerate().any(|(at, ch)| {
+			bracket_close(*ch).is_some_and(|close| bracket_inside_word(&chars, at, close))
+		})
+	})
 }
 
 fn clean_credit_sentence(text: &str) -> Option<String> {
@@ -648,32 +684,6 @@ fn clean_credit_sentence(text: &str) -> Option<String> {
 	(!kept.is_empty()).then(|| kept.join(" "))
 }
 
-/// A letter wrapped in parentheses inside a word is a site name broken up to
-/// dodge filters: `fr(e)webnovel` spells a domain, it is not prose.
-/// A bracket that opens or closes a word: every neighbour that exists is a letter,
-/// and at least one neighbour exists. A digit or a space beside it is a stat line
-/// or a detached parenthesis, not a domain broken up to dodge filters.
-fn bracket_inside_word(chars: &[char], at: usize, close: char) -> bool {
-	if chars.get(at + 2) != Some(&close) {
-		return false;
-	}
-	let left = at.checked_sub(1).and_then(|index| chars.get(index));
-	let right = chars.get(at + 3);
-	(left.is_some() || right.is_some())
-		&& left.is_none_or(|ch| ch.is_alphabetic())
-		&& right.is_none_or(|ch| ch.is_alphabetic())
-		&& !chars.iter().any(|ch| ch.is_numeric())
-}
-
-fn has_broken_word(sentence: &str) -> bool {
-	sentence.split_whitespace().any(|word| {
-		let chars: Vec<char> = word.chars().collect();
-		chars.iter().enumerate().any(|(at, ch)| {
-			bracket_close(*ch).is_some_and(|close| bracket_inside_word(&chars, at, close))
-		})
-	})
-}
-
 fn clean_line(line: &str) -> Option<String> {
 	let dialogue = dialogue_line(line);
 	let cleaned = without_dead_pairs(&dialogue);
@@ -696,6 +706,12 @@ fn clean_line(line: &str) -> Option<String> {
 	(!parts.is_empty()).then(|| parts.join(" "))
 }
 
+// -- level: paragraph --
+
+fn paragraph(lines: Vec<String>) -> String {
+	lines.join("\n").trim_end().into()
+}
+
 /// Takes one block, not a document: the caller already split the text.
 pub(crate) fn strip(block: &str) -> String {
 	let mut kept: Vec<String> = Vec::new();
@@ -704,7 +720,7 @@ pub(crate) fn strip(block: &str) -> String {
 			kept.push(cleaned);
 		}
 	}
-	kept.join("\n").trim_end().into()
+	paragraph(kept)
 }
 
 #[cfg(test)]
