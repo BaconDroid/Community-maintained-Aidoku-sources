@@ -946,6 +946,38 @@ mod tests {
 		assert_eq!(cleaned, "");
 	}
 
+	/// The credit after a quoted line is read with the quote: the quote is
+	/// prose, so it stays, and the address takes the sentence that holds it.
+	#[aidoku_test]
+	fn a_quoted_line_before_a_domain_keeps_the_quote() {
+		let cleaned = super::strip(
+			"\"Why do you keep asking me that? You know my answer already, just sit back and relax.\" freewёbnoνel.com",
+			&mut Fences::default(),
+		);
+		assert_eq!(cleaned, "\"Why do you keep asking me that?");
+	}
+
+	/// A quoted line that ends its sentence before the address is the whole
+	/// sentence the address takes.
+	#[aidoku_test]
+	fn a_quoted_line_ending_before_a_domain_takes_the_whole_sentence() {
+		let cleaned = super::strip(
+			"\"Anyway, at the very least you don't only have bad memories living in Gehenna, huh?\" freewebnøvel.com",
+			&mut Fences::default(),
+		);
+		assert_eq!(cleaned, "");
+	}
+
+	/// A short quoted line beside an address keeps the quote it holds.
+	#[aidoku_test]
+	fn a_short_quoted_line_before_a_domain_keeps_the_quote() {
+		let cleaned = super::strip(
+			"\"Why not give it a shot? I'll keep an eye on her.\" freewebnσvel.cøm",
+			&mut Fences::default(),
+		);
+		assert_eq!(cleaned, "\"Why not give it a shot?");
+	}
+
 	/// A URL path may end in a dot that is not the extension: the guard has to
 	/// read the address before it reads the file name.
 	#[aidoku_test]
