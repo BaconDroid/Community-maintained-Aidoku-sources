@@ -9,7 +9,16 @@ use aidoku::{
 };
 use core::fmt::Write as _;
 
-use crate::{BASE_URL, settings, watermark};
+use crate::{BASE_URL, lines, settings, watermark};
+
+// The rules that decide how a line reads as Markdown live in `lines.rs`,
+// beside the character classes they read: `dialogue_line` keeps a dialogue's
+// opening quote, `dialogue_marks` turns a leading run of signs into one em
+// dash, `wrapped_text` keeps only the prose of a line walled in by signs, and
+// `Fences` names the lines that are code. None of them reads a credit, so none
+// belongs in `watermark.rs`, and `watermark::clean_line` calls `lines::
+// dialogue_line` rather than a rule of this file, because `strip` removes the
+// leading sign run before a sentence is assembled.
 
 // Names the parser is allowed to read as markup. Any other `<` opens prose: the
 // parser would take `<Maddened Enlightenment>` for a tag with an attribute and
@@ -204,6 +213,23 @@ fn convert_inline_code(element: &Element, output: &mut String) {
 	let mut raw = String::default();
 	append_raw_text(element, &mut raw);
 	if raw.is_empty() {
+		return;
+	}
+	// A span that runs over several lines cannot stay inline: read line by
+	// line, a sign-leading line inside it would be rewritten, and Markdown
+	// folds the line breaks of a code span into spaces anyway. A fence keeps
+	// every byte the author wrote, and both passes leave a fence alone.
+	if raw.contains('\n') {
+		break_before_block(output);
+		let fence = "`".repeat(3.max(longest_backtick_run(&raw) + 1));
+		output.push_str(&fence);
+		output.push('\n');
+		output.push_str(&raw);
+		if !raw.ends_with('\n') {
+			output.push('\n');
+		}
+		output.push_str(&fence);
+		output.push_str("\n\n");
 		return;
 	}
 	let ticks = longest_backtick_run(&raw) + 1;
@@ -579,14 +605,51 @@ pub fn to_markdown(input: &str) -> String {
 	pieces.retain(|piece| !piece.is_empty());
 	let text = pieces.join("\n\n");
 	let text = if settings::hide_watermark() {
+		// A fence runs across the paragraphs of the document, so one `Fences`
+		// is stepped by every block, in the order the blocks were read.
+		let mut fences = lines::Fences::default();
 		blocks(&text)
 			.iter()
-			.map(|block| watermark::strip(block))
+			.map(|block| watermark::strip(block, &mut fences))
 			.filter(|block| !block.is_empty())
 			.collect::<Vec<String>>()
 			.join("\n\n")
 	} else {
 		text
 	};
-	text.trim().into()
+	lines::dialogue_lines(&text).trim().into()
+}
+
+#[cfg(test)]
+mod tests {
+	use aidoku_test::aidoku_test;
+
+	/// A fenced code block is content, not dialogue: its lines are read
+	/// exactly as their author wrote them, signs included.
+	#[aidoku_test]
+	fn fenced_code_is_not_rewritten() {
+		let out = super::to_markdown("<pre>* hello</pre>");
+		assert!(out.contains("* hello"), "got: {out:?}");
+		let out = super::to_markdown("<pre>\u{276f} hello</pre>");
+		assert!(out.contains("\u{276f} hello"), "got: {out:?}");
+	}
+
+	/// A blockquote is Markdown, not dialogue: `>` is Basic Latin prose, so it
+	/// is not a sign and the leading run never reaches it.
+	#[aidoku_test]
+	fn a_blockquote_keeps_its_marker() {
+		let out = super::to_markdown("<blockquote><p>Quoted line</p></blockquote>");
+		assert_eq!(out, "> Quoted line");
+		let out = super::to_markdown("<blockquote><p>\u{276f} quoted</p></blockquote>");
+		assert_eq!(out, "> \u{276f} quoted");
+	}
+
+	/// A code span that runs over several lines becomes a fence: read line by
+	/// line, a sign-leading line inside it would be rewritten, and a fence is
+	/// content to both passes.
+	#[aidoku_test]
+	fn multiline_inline_code_is_not_rewritten() {
+		let out = super::to_markdown("<p>text <code>a\n\u{276f} b</code></p>");
+		assert_eq!(out, "text \n\n```\na\n\u{276f} b\n```");
+	}
 }

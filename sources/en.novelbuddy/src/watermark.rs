@@ -1,33 +1,47 @@
 //! Match characters rather than wording: the injected credit rotates through Unicode look-alikes.
+//!
+//! `markdown.rs` calls `strip` once per paragraph when the `hide_watermark`
+//! setting is on. The classes every decision below reads live in `lines.rs`:
+//! prose is the blocks it names plus the whitespace of any script; a sign is
+//! neither prose nor alphanumeric; a foreign character is outside prose and
+//! alphanumeric, which is how the credit spells itself.
+//!
+//! The rules run in this order, one block at a time:
+//!
+//! 1. `strip_injected` removes a credit spelled out letter by letter, keeping
+//!    the prose around it and snapping the gap it leaves to one space or a
+//!    step of four, so indentation keeps its rung;
+//! 2. `without_dead_pairs` removes the bracket groups that hold no prose, and
+//!    keeps the sentences inside one that holds a credit;
+//! 3. `sentences` cuts what is left into sentences, so a credit can go without
+//!    the sentence beside it;
+//! 4. `clean_line` decides each sentence on its own: a site name takes the
+//!    sentence, plain prose stays, and a credit is cleaned word by word;
+//! 5. `strip` glues the kept sentences back together, and answers each line
+//!    of a fenced block with the line as it was written: a fence is content,
+//!    and `lines::Fences` is stepped by every line of the document, in order.
+//!
+//! The sign walls and the dialogue marks are decided line by line in
+//! `lines.rs`, after this pass has run: `clean_line` calls
+//! `lines::dialogue_line` first, because `strip` removes the leading sign run
+//! before any sentence is assembled, and a pass placed after this one would
+//! never see the dash the rule has to produce.
+//!
+//! Two constraints come from the corpus and look like bugs otherwise. A domain
+//! names its extension in full, so `focusboost.sh:` in a script log stays a
+//! line of the story; and the extension of a real credit is styled like the
+//! rest of it, so a look-alike there still counts as a letter.
+//!
+//! This file is copied byte for byte into the other source: change one copy,
+//! copy it over, and check the two still match.
 
 use aidoku::alloc::{String, Vec};
 
-const PROSE_BLOCKS: &[(char, char)] = &[
-	('\u{0000}', '\u{007F}'), // Basic Latin
-	('\u{0080}', '\u{00FF}'), // Latin-1 Supplement
-	('\u{2000}', '\u{206F}'), // General Punctuation
-];
-
-const PAIRS: &[(char, char)] = &[
-	('(', ')'),
-	('[', ']'),
-	('{', '}'),
-	('<', '>'),
-	('\u{AB}', '\u{BB}'),
-	('\u{201A}', '\u{2018}'),
-	('\u{201E}', '\u{201C}'),
-	('\u{2018}', '\u{2019}'),
-	('\u{2045}', '\u{2046}'),
-	('\u{201C}', '\u{201D}'),
-	('\u{2039}', '\u{203A}'),
-];
+use crate::lines::{
+	Fences, dialogue_line, is_prose_char, is_quote, is_sign, matching_opener, pair_close,
+};
 
 const SPELLED_MIN_LETTERS: usize = 4;
-
-const QUOTES: &[char] = &[
-	'"', '\'', '\u{201C}', '\u{201D}', '\u{2018}', '\u{2019}', '\u{AB}', '\u{BB}', '\u{2039}',
-	'\u{203A}',
-];
 
 const SENTENCE_ENDS: &[char] = &[
 	'.', '!', '?', '\u{2026}', '\u{203C}', '\u{203D}', '\u{2047}', '\u{2048}', '\u{2049}',
@@ -40,21 +54,6 @@ const SENTENCE_PAUSES: &[char] = &[',', ';', ':'];
 
 /// A line break ends a line, so it never separates two words.
 const LINE_BREAKS: &[char] = &['\n', '\r'];
-
-/// Prose is the three blocks, and whitespace from anywhere: a gap between two
-/// words is not a mark the credit left.
-fn is_prose_char(ch: char) -> bool {
-	ch.is_whitespace()
-		|| PROSE_BLOCKS
-			.iter()
-			.any(|(start, end)| (*start..=*end).contains(&ch))
-}
-
-/// A sign from another script: a bracket, a dash, a bullet. It is not prose,
-/// and it is not a letter either.
-fn is_sign(ch: char) -> bool {
-	!is_prose_char(ch) && !ch.is_alphanumeric()
-}
 
 /// A letter or digit from another script, which is what the credit spells
 /// itself with.
@@ -70,46 +69,6 @@ fn is_noisy(word: &str) -> bool {
 
 fn is_separator(ch: char) -> bool {
 	!ch.is_alphanumeric() && !LINE_BREAKS.contains(&ch)
-}
-
-fn is_quote(ch: char) -> bool {
-	QUOTES.contains(&ch)
-}
-
-fn pair_close(open: char) -> Option<char> {
-	PAIRS.iter().find(|pair| pair.0 == open).map(|pair| pair.1)
-}
-
-fn matching_opener(close: char) -> Option<char> {
-	PAIRS.iter().find(|pair| pair.1 == close).map(|pair| pair.0)
-}
-
-/// The other half of a quotation mark: an ASCII quote closes on itself, every
-/// other quote takes its counterpart from `PAIRS`. The direction matters: an
-/// opener is paired with its closer, a closer with its opener, and the two
-/// answers differ for `\u{201C}` or `\u{AB}`.
-fn quote_counterpart(quote: char, from_opener: bool) -> Option<char> {
-	if !is_quote(quote) {
-		return None;
-	}
-	if quote.is_ascii() {
-		return Some(quote);
-	}
-	if from_opener {
-		pair_close(quote)
-	} else {
-		matching_opener(quote)
-	}
-}
-
-/// How many bytes the leading run of signs takes.
-fn leading_sign_len(text: &str) -> usize {
-	text.len() - text.trim_start_matches(is_sign).len()
-}
-
-/// Where the trailing run of signs starts.
-fn trailing_sign_start(text: &str) -> usize {
-	text.trim_end_matches(is_sign).len()
 }
 
 fn spelled_run(text: &[char], start: usize) -> Option<usize> {
@@ -333,114 +292,9 @@ fn without_dead_pairs(line: &str) -> String {
 	text.into_iter().collect()
 }
 
-/// A quote may front the marks of a dialogue line: it is set aside so the marks
-/// are still read as the opener, then put back in front of the result.
-fn dialogue_line(line: &str) -> String {
-	let lead_end = line.len()
-		- line
-			.trim_start_matches(|ch| is_sign(ch) || is_quote(ch) || ch == ' ')
-			.len();
-	let lead = &line[..lead_end];
-	if !lead.chars().any(is_quote) || !lead.chars().any(is_sign) {
-		return dialogue_marks(line);
-	}
-	let rest = &line[lead_end..];
-	let quote = lead.chars().find(|ch| is_quote(*ch)).unwrap_or('"');
-	// The closer need not be the last character: a line may close its speech
-	// and keep talking.
-	let closes = quote_counterpart(quote, true).is_some_and(|close| rest.contains(close));
-	// The closing marker names the family to keep, and it has to be the
-	// counterpart of the opener: a half-quoted line is not a quotation.
-	if !closes {
-		// The line closes on some other quote: keep a quote, the one that expects it.
-		if let Some(open) = line
-			.trim_end()
-			.chars()
-			.next_back()
-			.and_then(|close| quote_counterpart(close, false))
-		{
-			let mut out = String::from(open);
-			if lead.ends_with(' ') {
-				out.push(' ');
-			}
-			out.push_str(rest);
-			return out;
-		}
-		// The closer answered the quote we just threw away, so it would hang.
-		let kept = rest.trim_end();
-		let kept = match kept.chars().next_back() {
-			Some(ch) if !is_quote(ch) && matching_opener(ch).is_some() => {
-				kept.strip_suffix(ch).unwrap_or(kept)
-			}
-			_ => kept,
-		};
-		let mut out = String::from("\u{2014}");
-		if lead.ends_with(' ') {
-			out.push(' ');
-		}
-		out.push_str(kept);
-		return out;
-	}
-	let mut out = String::from(quote);
-	out.push_str(rest);
-	out
-}
-
-fn dialogue_marks(line: &str) -> String {
-	let mark_end = leading_sign_len(line);
-	if mark_end == 0 {
-		return line.into();
-	}
-	if let Some(inner) = wrapped_text(line, mark_end) {
-		return inner;
-	}
-	let mut start = mark_end;
-	loop {
-		let rest = &line[start..];
-		let trimmed = rest.trim_start();
-		let spaces = rest.len() - trimmed.len();
-		let end = leading_sign_len(trimmed);
-		if end == 0 {
-			start += spaces;
-			break;
-		}
-		start += spaces + end;
-	}
-	let rest = &line[start..];
-	let Some(first) = rest.chars().next() else {
-		return line.into();
-	};
-	if !is_prose_char(first) {
-		return line.into();
-	}
-	let mut out = String::from("\u{2014}");
-	if line[..start]
-		.chars()
-		.next_back()
-		.is_some_and(|ch| ch.is_whitespace())
-	{
-		out.push(' ');
-	}
-	out.push_str(rest);
-	out
-}
-
-fn wrapped_text(line: &str, mark_end: usize) -> Option<String> {
-	let trimmed = line.trim_end();
-	let last = trimmed.chars().next_back()?;
-	if !is_sign(last) {
-		return None;
-	}
-	let close_start = trailing_sign_start(trimmed);
-	if close_start <= mark_end {
-		return None;
-	}
-	let inner = line[mark_end..close_start].trim();
-	(!inner.is_empty()).then(|| String::from(inner))
-}
-
-/// True when the sentence carries a domain-shaped token: a dot, a letter or digit
-/// before it, and two or three lowercase letters after it.
+/// True when the sentence carries a domain-shaped token: a dot, a letter, a
+/// digit or a hyphen before it, and at least two lowercase letters after it,
+/// fewer than the label carries before the dot.
 fn has_domain(sentence: &str) -> bool {
 	let chars: Vec<char> = sentence.chars().collect();
 	(0..chars.len()).any(|at| {
@@ -700,6 +554,10 @@ fn has_broken_word(sentence: &str) -> bool {
 
 fn clean_line(line: &str) -> Option<String> {
 	let dialogue = dialogue_line(line);
+	// The spaces past the last word are a Markdown hard break. The sentence
+	// pass trims every sentence, so they are put back once the sentences are
+	// joined, or the renderer joins this line to the next one.
+	let trailing = &dialogue[dialogue.trim_end().len()..];
 	let cleaned = without_dead_pairs(&dialogue);
 	let line = cleaned.as_str();
 	if line.trim().is_empty() {
@@ -717,16 +575,64 @@ fn clean_line(line: &str) -> Option<String> {
 			parts.push(cleaned);
 		}
 	}
-	(!parts.is_empty()).then(|| parts.join(" "))
+	if parts.is_empty() {
+		return None;
+	}
+	let mut kept = parts.join(" ");
+	kept.push_str(trailing);
+	Some(kept)
 }
 
 /// Takes one block, not a document: the caller already split the text.
-pub(crate) fn strip(block: &str) -> String {
+/// `fences` belongs to the document, not to the block: a fence runs across
+/// the paragraphs, and both passes step the same one, line by line, in order.
+pub(crate) fn strip(block: &str, fences: &mut Fences) -> String {
 	let mut kept: Vec<String> = Vec::new();
 	for line in block.trim().lines() {
+		if fences.step(line) {
+			kept.push(line.into());
+			continue;
+		}
 		if let Some(cleaned) = clean_line(&strip_injected(line)) {
 			kept.push(cleaned);
 		}
 	}
 	kept.join("\n").trim_end().into()
+}
+
+#[cfg(test)]
+mod tests {
+	use aidoku_test::aidoku_test;
+
+	use crate::lines::Fences;
+
+	/// A fenced block is content: the watermark pass leaves every line of it
+	/// exactly as its author wrote it, signs included.
+	#[aidoku_test]
+	fn a_fenced_block_is_not_rewritten() {
+		let mut fences = Fences::default();
+		assert_eq!(
+			super::strip("```\n\u{276f} code\n```", &mut fences),
+			"```\n\u{276f} code\n```"
+		);
+	}
+
+	/// A fence runs across the paragraphs of a document, so the state belongs
+	/// to the document: a block that starts inside one stays inside it.
+	#[aidoku_test]
+	fn a_fence_runs_across_blocks() {
+		let mut fences = Fences::default();
+		assert_eq!(super::strip("```", &mut fences), "```");
+		assert_eq!(super::strip("\u{276f} code", &mut fences), "\u{276f} code");
+		assert_eq!(super::strip("```", &mut fences), "```");
+	}
+
+	/// The two trailing spaces of a Markdown hard break sit outside the
+	/// sentences: without them the renderer joins the line to the next one.
+	#[aidoku_test]
+	fn a_hard_break_survives_the_watermark_pass() {
+		let mut fences = Fences::default();
+		let out = super::strip("\u{276f}Hello\u{276f}  \nNext line", &mut fences);
+		assert_eq!(out, "Hello  \nNext line");
+	}
 }
