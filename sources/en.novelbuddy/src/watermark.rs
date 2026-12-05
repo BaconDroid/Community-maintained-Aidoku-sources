@@ -56,6 +56,15 @@ fn is_sentence_end(ch: char) -> bool {
 	SENTENCE_ENDS.contains(&ch)
 }
 
+// A quote that closes speech: a credit glued after one belongs to the tail,
+// not to the quoted sentence.
+fn is_closer_quote(ch: char) -> bool {
+	matches!(
+		ch,
+		'"' | '\'' | '\u{2019}' | '\u{201D}' | '\u{00BB}' | '\u{203A}' | '\u{2046}'
+	)
+}
+
 // A sentence end closes a sentence when a space follows it, so a dot inside a
 // number or before a quote of the same sentence is text.
 fn closes_sentence(text: &[char], at: usize) -> bool {
@@ -537,7 +546,18 @@ fn sentence_span(text: &[char], at: usize) -> (usize, usize) {
 fn strip_site(line: &str) -> String {
 	strip_with(line, first_site, |plain, start, _| {
 		let (from, to) = sentence_span(plain, start);
-		(from, to + 1)
+		// A credit glued after a closing quote is a tail on the speech, not
+		// part of it: the removal starts at the site, the dialogue stays.
+		let before = plain[..start]
+			.iter()
+			.rev()
+			.find(|ch| !ch.is_whitespace())
+			.copied();
+		if before.is_some_and(is_closer_quote) {
+			(start, to + 1)
+		} else {
+			(from, to + 1)
+		}
 	})
 }
 
@@ -810,6 +830,19 @@ mod tests {
 			strip("He waited. The source of this content is frewebnovel.com."),
 			"He waited."
 		);
+	}
+
+	#[aidoku_test]
+	fn a_credit_glued_after_a_quote_leaves_the_dialogue() {
+		assert_eq!(
+			strip("\"Anyway, huh?\" freewebnovel.com"),
+			"\"Anyway, huh?\""
+		);
+		assert_eq!(
+			strip("He said \u{201C}wait.\u{201D} freewebnovel.com"),
+			"He said \u{201C}wait.\u{201D}"
+		);
+		assert_eq!(strip("He said 'go' freewebnovel.com now."), "He said 'go'");
 	}
 
 	#[aidoku_test]
