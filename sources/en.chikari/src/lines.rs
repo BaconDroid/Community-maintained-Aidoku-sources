@@ -30,6 +30,7 @@ use aidoku::alloc::{String, Vec};
 const PROSE_BLOCKS: &[(char, char)] = &[
 	('\u{0000}', '\u{007F}'), // Basic Latin
 	('\u{0080}', '\u{00FF}'), // Latin-1 Supplement
+	('\u{0100}', '\u{024F}'), // Latin Extended-A and B
 	('\u{2000}', '\u{206F}'), // General Punctuation
 ];
 
