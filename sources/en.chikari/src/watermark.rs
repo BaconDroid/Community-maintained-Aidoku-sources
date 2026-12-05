@@ -114,25 +114,36 @@ fn pair_of(text: &[char], start: usize, end: usize) -> Option<(usize, usize)> {
 			found.push((open, at));
 		}
 	}
+	// Walk left from the run's start through every non-alphanumeric
+	// character: the marks the run wore. A pair mark met on the way opens
+	// the pair that sits beside the run; an alphanumeric character, which
+	// the run did not wear, ends the walk.
 	let mut before = start;
-	while before > 0 && text[before - 1].is_whitespace() {
+	while before > 0 {
+		let ch = text[before - 1];
+		if ch.is_alphanumeric() {
+			break;
+		}
 		before -= 1;
+		if pair_open(ch).is_some()
+			&& let Some(open) = scan_open(text, before)
+		{
+			found.push((open, before));
+		}
 	}
-	if before > 0
-		&& pair_open(text[before - 1]).is_some()
-		&& let Some(open) = scan_open(text, before - 1)
-	{
-		found.push((open, before - 1));
-	}
+	// Walk right from the run's end, same rule.
 	let mut after = end;
-	while after < text.len() && text[after].is_whitespace() {
+	while after < text.len() {
+		let ch = text[after];
+		if ch.is_alphanumeric() {
+			break;
+		}
+		if pair_close(ch).is_some()
+			&& let Some(close) = scan_close(text, after)
+		{
+			found.push((after, close));
+		}
 		after += 1;
-	}
-	if after < text.len()
-		&& pair_close(text[after]).is_some()
-		&& let Some(close) = scan_close(text, after)
-	{
-		found.push((after, close));
 	}
 	found
 		.into_iter()
@@ -152,7 +163,7 @@ fn carried(text: &[char], start: usize, end: usize) -> (usize, usize) {
 	(left, right)
 }
 
-fn squash(text: &mut Vec<char>, at: usize) {
+fn squash(text: &mut Vec<char>, at: usize) -> usize {
 	let mut left = at;
 	while left > 0 && text[left - 1].is_whitespace() {
 		left -= 1;
@@ -165,7 +176,9 @@ fn squash(text: &mut Vec<char>, at: usize) {
 	text.drain(left..right);
 	if join {
 		text.insert(left, ' ');
+		return left + 1;
 	}
+	left
 }
 
 // Equal removals: one non alphanumeric per turn and per side, the ones nearest
@@ -179,14 +192,28 @@ fn spelled_span(text: &[char], start: usize, end: usize) -> (usize, usize) {
 	let right_marks: Vec<usize> = (end..right)
 		.filter(|at| !text[*at].is_whitespace())
 		.collect();
+	// Take one mark from each side per turn. If one side runs out, take the
+	// rest from the other side: the word wore those marks and they go with it.
 	let turns = left_marks.len().min(right_marks.len());
-	if turns == 0 {
-		return (start, end);
+	let from = if turns > 0 {
+		left_marks[left_marks.len() - turns]
+	} else {
+		start
+	};
+	let to = if turns > 0 {
+		right_marks[turns - 1] + 1
+	} else {
+		end
+	};
+	// If one side had marks and the other didn't, take the marks on the side
+	// that had them.
+	if left_marks.is_empty() && !right_marks.is_empty() {
+		return (start, right_marks[right_marks.len() - 1] + 1);
 	}
-	(
-		left_marks[left_marks.len() - turns],
-		right_marks[turns - 1] + 1,
-	)
+	if right_marks.is_empty() && !left_marks.is_empty() {
+		return (left_marks[0], end);
+	}
+	(from, to)
 }
 
 fn spelled_word(text: &[char], at: usize) -> Option<(usize, usize)> {
@@ -242,6 +269,16 @@ fn spelled_word(text: &[char], at: usize) -> Option<(usize, usize)> {
 	(letters >= MIN_LETTERS && separators >= MIN_SEPARATORS).then_some((at, end))
 }
 
+// The span a removal gives up, in one piece: the span its own rule drew -
+// the marks a run wore, or a site's sentence - widened to the pair its
+// ends reach, so the pair and the span leave together.
+fn removal_span(text: &[char], start: usize, end: usize, base: (usize, usize)) -> (usize, usize) {
+	match pair_of(text, start, end) {
+		Some((open, close)) => (base.0.min(open), base.1.max(close + 1)),
+		None => base,
+	}
+}
+
 // The pairs that hold exactly one letter: those two marks are read as if they
 // were not there, so a word the site broke up is the word again.
 fn narrow_pairs(text: &[char]) -> Vec<(usize, usize)> {
@@ -293,10 +330,17 @@ fn plain_view(text: &[char]) -> (Vec<char>, Vec<usize>) {
 }
 
 // The range a removal took in the plain view, read back in the text it came
-// from: a pair the view skipped goes with the characters around it.
-fn source_span(map: &[usize], len: usize, from: usize, to: usize) -> (usize, usize) {
-	let start = map.get(from).copied().unwrap_or(len);
-	let end = if to < map.len() { map[to] } else { len };
+// from: a pair the view skipped goes with the characters around it, and so
+// does the backslash markdown put before a mark the rules read.
+fn source_span(text: &[char], map: &[usize], from: usize, to: usize) -> (usize, usize) {
+	let mut start = map.get(from).copied().unwrap_or(text.len());
+	if start > 0
+		&& text[start - 1] == '\\'
+		&& text.get(start).is_some_and(|ch| !ch.is_alphanumeric())
+	{
+		start -= 1;
+	}
+	let end = if to < map.len() { map[to] } else { text.len() };
 	(start, end)
 }
 
@@ -335,16 +379,27 @@ fn strip_foreign(line: &str) -> String {
 		let Some((start, end)) = (0..plain.len()).find_map(|at| foreign_word(&plain, at)) else {
 			break;
 		};
-		let (from, to) = match pair_of(&plain, start, end) {
-			Some((open, close)) => (open, close + 1),
-			None => spelled_span(&plain, start, end),
-		};
-		let (from, to) = source_span(&map, text.len(), from, to);
+		let (from, to) = removal_span(&plain, start, end, spelled_span(&plain, start, end));
+		let (from, to) = source_span(&text, &map, from, to);
 		if to <= from {
 			break;
 		}
 		text.drain(from..to);
-		squash(&mut text, from);
+		let resume = squash(&mut text, from);
+		// A pair beside the removal point goes with it: the word wore marks
+		// between it and the pair, so the pair was not "beside" until now.
+		let next: Vec<usize> = (resume..text.len())
+			.filter(|at| !text[*at].is_whitespace())
+			.collect();
+		let Some(&open) = next.first() else {
+			continue;
+		};
+		if pair_close(text[open]).is_some()
+			&& let Some(close) = scan_close(&text, open)
+		{
+			text.drain(open..=close);
+			squash(&mut text, open);
+		}
 	}
 	text.into_iter().collect()
 }
@@ -356,16 +411,27 @@ fn strip_spelled(line: &str) -> String {
 		let Some((start, end)) = (0..plain.len()).find_map(|at| spelled_word(&plain, at)) else {
 			break;
 		};
-		let (from, to) = match pair_of(&plain, start, end) {
-			Some((open, close)) => (open, close + 1),
-			None => spelled_span(&plain, start, end),
-		};
-		let (from, to) = source_span(&map, text.len(), from, to);
+		let (from, to) = removal_span(&plain, start, end, spelled_span(&plain, start, end));
+		let (from, to) = source_span(&text, &map, from, to);
 		if to <= from {
 			break;
 		}
 		text.drain(from..to);
-		squash(&mut text, from);
+		let resume = squash(&mut text, from);
+		// A pair beside the removal point goes with it: the word wore marks
+		// between it and the pair, so the pair was not "beside" until now.
+		let next: Vec<usize> = (resume..text.len())
+			.filter(|at| !text[*at].is_whitespace())
+			.collect();
+		let Some(&open) = next.first() else {
+			continue;
+		};
+		if pair_close(text[open]).is_some()
+			&& let Some(close) = scan_close(&text, open)
+		{
+			text.drain(open..=close);
+			squash(&mut text, open);
+		}
 	}
 	text.into_iter().collect()
 }
@@ -459,19 +525,28 @@ fn strip_site(line: &str) -> String {
 		let Some((start, end)) = first_site(&plain) else {
 			break;
 		};
-		let (from, to) = match pair_of(&plain, start, end) {
-			Some((open, close)) => (open, close + 1),
-			None => {
-				let (open, close) = sentence_span(&plain, start);
-				(open, close + 1)
-			}
-		};
-		let (from, to) = source_span(&map, text.len(), from, to);
+		let (sentence_from, sentence_to) = sentence_span(&plain, start);
+		let (from, to) = removal_span(&plain, start, end, (sentence_from, sentence_to + 1));
+		let (from, to) = source_span(&text, &map, from, to);
 		if to <= from {
 			break;
 		}
 		text.drain(from..to);
-		squash(&mut text, from);
+		let resume = squash(&mut text, from);
+		// A pair beside the removal point goes with it: the word wore marks
+		// between it and the pair, so the pair was not "beside" until now.
+		let next: Vec<usize> = (resume..text.len())
+			.filter(|at| !text[*at].is_whitespace())
+			.collect();
+		let Some(&open) = next.first() else {
+			continue;
+		};
+		if pair_close(text[open]).is_some()
+			&& let Some(close) = scan_close(&text, open)
+		{
+			text.drain(open..=close);
+			squash(&mut text, open);
+		}
 	}
 	text.into_iter().collect()
 }
@@ -494,8 +569,8 @@ pub fn strip(block: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-	use aidoku_test::aidoku_test;
 	use super::{PAIRS, SENTENCE_ENDS, pair_close, strip};
+	use aidoku_test::aidoku_test;
 
 	#[aidoku_test]
 	fn a_spelled_credit_goes_in_every_corpus_style() {
@@ -535,6 +610,21 @@ mod tests {
 		assert_eq!(strip("\u{AB}f-r-e-e\u{BB} here"), "here");
 		assert_eq!(strip("\u{201C}f-r-e-e\u{201D} here"), "here");
 		assert_eq!(strip("\u{2045}f-r-e-e\u{2046} here"), "here");
+	}
+
+	#[aidoku_test]
+	fn the_pair_worn_between_the_marks_leaves_with_the_run() {
+		assert_eq!(
+			strip("Yeah, * Nоvеlігһt * (Official version) there was no other way..."),
+			"Yeah there was no other way..."
+		);
+		assert_eq!(
+			strip(
+				r#"Yeah\, * Nоvеlігһt * \(Official version\) there was no other way to describe it\."#
+			),
+			r#"Yeah there was no other way to describe it\."#
+		);
+		assert_eq!(strip("X, (f-r-e-e) * here"), "X here");
 	}
 
 	#[aidoku_test]
@@ -590,6 +680,15 @@ mod tests {
 		assert_eq!(strip("The source is freweovel.co\u{271}."), "");
 		assert_eq!(
 			strip("He waited. The source of this content is frewebnovel.com."),
+			"He waited."
+		);
+	}
+
+	#[aidoku_test]
+	fn a_site_takes_its_sentence_whether_a_pair_sits_beside_it() {
+		assert_eq!(strip("See novel-fire.xyz (mirror) now."), "");
+		assert_eq!(
+			strip("He waited. The source is frewebnovel.com (mirror) now."),
 			"He waited."
 		);
 	}
