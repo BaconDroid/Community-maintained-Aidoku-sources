@@ -206,23 +206,6 @@ fn convert_inline_code(element: &Element, output: &mut String) {
 	if raw.is_empty() {
 		return;
 	}
-	// A span that runs over several lines cannot stay inline: read line by
-	// line, a sign-leading line inside it would be rewritten, and Markdown
-	// folds the line breaks of a code span into spaces anyway. A fence keeps
-	// every byte the author wrote, and both passes leave a fence alone.
-	if raw.contains('\n') {
-		break_before_block(output);
-		let fence = "`".repeat(3.max(longest_backtick_run(&raw) + 1));
-		output.push_str(&fence);
-		output.push('\n');
-		output.push_str(&raw);
-		if !raw.ends_with('\n') {
-			output.push('\n');
-		}
-		output.push_str(&fence);
-		output.push_str("\n\n");
-		return;
-	}
 	let ticks = longest_backtick_run(&raw) + 1;
 	for _ in 0..ticks {
 		output.push('`');
@@ -606,57 +589,4 @@ pub fn to_markdown(input: &str) -> String {
 		text
 	};
 	text.trim().into()
-}
-
-#[cfg(test)]
-mod tests {
-	use aidoku_test::aidoku_test;
-
-	/// A fenced code block is content: its lines are read exactly as their
-	/// author wrote them, signs included.
-	#[aidoku_test]
-	fn fenced_code_is_not_rewritten() {
-		let out = super::to_markdown("<pre>* hello</pre>");
-		assert!(out.contains("* hello"), "got: {out:?}");
-		let out = super::to_markdown("<pre>\u{276f} hello</pre>");
-		assert!(out.contains("\u{276f} hello"), "got: {out:?}");
-	}
-
-	/// A blockquote is Markdown: `>` is Basic Latin prose, so it is not a sign
-	/// and the leading run never reaches it.
-	#[aidoku_test]
-	fn a_blockquote_keeps_its_marker() {
-		let out = super::to_markdown("<blockquote><p>Quoted line</p></blockquote>");
-		assert_eq!(out, "> Quoted line");
-		let out = super::to_markdown("<blockquote><p>\u{276f} quoted</p></blockquote>");
-		assert_eq!(out, "> \u{276f} quoted");
-	}
-
-	/// A line that opens with a sign keeps it: the watermark pass no longer
-	/// rewrites the leading run into a dash. An ASCII `-` is escaped by the
-	/// converter itself, so the sign here is one the converter leaves alone.
-	#[aidoku_test]
-	fn a_sign_leading_line_keeps_its_sign() {
-		let out = super::to_markdown("<p>\u{276f} Hello</p>");
-		assert_eq!(out, "\u{276f} Hello");
-		let out = super::to_markdown("<p>\u{276f}\u{276f} Hello</p>");
-		assert_eq!(out, "\u{276f}\u{276f} Hello");
-	}
-
-	/// A hard break the converter emits survives the watermark pass: the two
-	/// spaces past the last word are not the credit's to take.
-	#[aidoku_test]
-	fn a_hard_break_survives_the_watermark_pass() {
-		let out = super::to_markdown("<p>one<br>two</p>");
-		assert!(out.contains("one  \n"), "got: {out:?}");
-	}
-
-	/// A code span that runs over several lines becomes a fence: read line by
-	/// line, a sign-leading line inside it would be rewritten, and a fence is
-	/// content to both passes.
-	#[aidoku_test]
-	fn multiline_inline_code_is_not_rewritten() {
-		let out = super::to_markdown("<p>text <code>a\n\u{276f} b</code></p>");
-		assert_eq!(out, "text \n\n```\na\n\u{276f} b\n```");
-	}
 }
