@@ -117,11 +117,12 @@ fn pair_of(text: &[char], start: usize, end: usize) -> Option<(usize, usize)> {
 	// Walk left from the run's start through every non-alphanumeric
 	// character: the marks the run wore. A pair mark met on the way opens
 	// the pair that sits beside the run; an alphanumeric character, which
-	// the run did not wear, ends the walk.
+	// the run did not wear, ends the walk, and so does a sentence end: a
+	// pair past it belongs to the next sentence.
 	let mut before = start;
 	while before > 0 {
 		let ch = text[before - 1];
-		if ch.is_alphanumeric() {
+		if ch.is_alphanumeric() || is_sentence_end(ch) {
 			break;
 		}
 		before -= 1;
@@ -135,7 +136,7 @@ fn pair_of(text: &[char], start: usize, end: usize) -> Option<(usize, usize)> {
 	let mut after = end;
 	while after < text.len() {
 		let ch = text[after];
-		if ch.is_alphanumeric() {
+		if ch.is_alphanumeric() || is_sentence_end(ch) {
 			break;
 		}
 		if pair_close(ch).is_some()
@@ -405,8 +406,14 @@ fn strip_foreign(line: &str) -> String {
 		if to <= from {
 			break;
 		}
+		let last = text[to - 1];
 		text.drain(from..to);
 		let resume = squash(&mut text, from);
+		// A pair past a sentence end the removal took belongs to the next
+		// sentence: it was never "beside" the run.
+		if is_sentence_end(last) {
+			continue;
+		}
 		// A pair beside the removal point goes with it: the word wore marks
 		// between it and the pair, so the pair was not "beside" until now.
 		let next: Vec<usize> = (resume..text.len())
@@ -437,8 +444,14 @@ fn strip_spelled(line: &str) -> String {
 		if to <= from {
 			break;
 		}
+		let last = text[to - 1];
 		text.drain(from..to);
 		let resume = squash(&mut text, from);
+		// A pair past a sentence end the removal took belongs to the next
+		// sentence: it was never "beside" the run.
+		if is_sentence_end(last) {
+			continue;
+		}
 		// A pair beside the removal point goes with it: the word wore marks
 		// between it and the pair, so the pair was not "beside" until now.
 		let next: Vec<usize> = (resume..text.len())
@@ -551,8 +564,14 @@ fn strip_site(line: &str) -> String {
 		if to <= from {
 			break;
 		}
+		let last = text[to - 1];
 		text.drain(from..to);
 		let resume = squash(&mut text, from);
+		// A pair past a sentence end the removal took belongs to the next
+		// sentence: it was never "beside" the run.
+		if is_sentence_end(last) {
+			continue;
+		}
 		// A pair beside the removal point goes with it: the word wore marks
 		// between it and the pair, so the pair was not "beside" until now.
 		let next: Vec<usize> = (resume..text.len())
@@ -796,6 +815,18 @@ mod tests {
 		assert_eq!(
 			strip("Read freweovel.com now. The gate opened.  \nShe ran."),
 			"The gate opened.  \nShe ran."
+		);
+	}
+
+	#[aidoku_test]
+	fn the_pair_walk_stops_at_a_sentence_end() {
+		assert_eq!(
+			strip("X, f-r-e-e. (Another sentence) there was"),
+			"X (Another sentence) there was"
+		);
+		assert_eq!(
+			strip("(Previous note). f-r-e-e here"),
+			"(Previous note here"
 		);
 	}
 
