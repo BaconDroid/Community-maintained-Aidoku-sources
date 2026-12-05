@@ -33,6 +33,7 @@ const MIN_LETTERS: usize = 3;
 const MIN_SEPARATORS: usize = 3;
 
 const MIN_SIDE: usize = 3;
+const MIN_DOMAIN: usize = 6;
 
 const MIN_FOREIGN: usize = 3;
 
@@ -270,6 +271,14 @@ fn spelled_word(text: &[char], at: usize) -> Option<(usize, usize)> {
 		if text.get(next + 1).is_some_and(|ch| ch.is_alphanumeric()) {
 			break;
 		}
+		// Two dots in a gap are glitch typography, not a separator: the
+		// corpus spells in-fiction static as `L...o...s...` (Delve 266).
+		if text[cursor + 1..next]
+			.windows(2)
+			.any(|pair| pair == ['.', '.'])
+		{
+			break;
+		}
 		// One gap width through the whole run: all blank or all not. A run that
 		// mixes a sign with a space is prose the site did not spell.
 		let blank = text[cursor + 1..next].iter().any(|ch| ch.is_whitespace());
@@ -281,7 +290,21 @@ fn spelled_word(text: &[char], at: usize) -> Option<(usize, usize)> {
 		separators += next - (cursor + 1);
 		cursor = next;
 	}
-	(letters >= MIN_LETTERS && separators >= MIN_SEPARATORS).then_some((at, end))
+	if letters < MIN_LETTERS || separators < MIN_SEPARATORS {
+		return None;
+	}
+	// A run of one repeated letter or of vowels only is a stutter or an
+	// enumeration, not a credit (corpus: `I- I- I`, `a, e, i, o, u`).
+	let run: Vec<char> = text[at..end]
+		.iter()
+		.copied()
+		.filter(|ch| ch.is_alphabetic())
+		.collect();
+	let stutter = run.iter().all(|ch| *ch == run[0]);
+	let vowels = run
+		.iter()
+		.all(|ch| matches!(ch.to_ascii_lowercase(), 'a' | 'e' | 'i' | 'o' | 'u'));
+	(!(stutter || vowels)).then_some((at, end))
 }
 
 // The span a removal gives up, in one piece: the span its own rule drew -
@@ -490,20 +513,24 @@ fn dot_site(view: &[char], dot: usize) -> Option<(usize, usize)> {
 		return None;
 	}
 	let mut start = dot;
-	let mut letters = 0usize;
 	while start > 0 {
 		let ch = view[start - 1];
-		if ch == '(' || ch == ')' || ch == '\\' {
-			start -= 1;
-			continue;
-		}
-		if !ch.is_alphabetic() {
+		if ch.is_whitespace() || ch == '.' {
 			break;
 		}
-		letters += 1;
 		start -= 1;
 	}
-	if letters < MIN_SIDE {
+	// The domain is the whole token left of the dot, not just its last word
+	// of letters: that keeps `novel-fire.net` and the `૦`-split freewebnovel
+	// variants the corpus carries, while `Rain.exe` falls below MIN_DOMAIN
+	// and ellipsis prose (`I...don't...hmm`) fails the character check.
+	let domain = &view[start..dot];
+	if domain.len() < MIN_DOMAIN
+		|| domain.iter().filter(|ch| ch.is_alphabetic()).count() < MIN_SIDE
+		|| !domain
+			.iter()
+			.all(|ch| ch.is_alphanumeric() || matches!(ch, '-' | '\\'))
+	{
 		return None;
 	}
 	let mut first_at = dot + 1;
@@ -767,9 +794,30 @@ mod tests {
 	#[aidoku_test]
 	fn the_url_span_stops_at_the_last_url_character() {
 		assert_eq!(
-			strip("Before. (A note. Read abc.com). After."),
+			strip("Before. (A note. Read frewebnovel.com). After."),
 			"Before. After."
 		);
+	}
+
+	#[aidoku_test]
+	fn a_domain_shorter_than_six_is_not_a_site() {
+		let line = "That wasn't what had made Rain\\.exe crash\\.";
+		assert_eq!(strip(line), line);
+		assert_eq!(strip("See novel-fire.xyz for more."), "");
+	}
+
+	#[aidoku_test]
+	fn a_stutter_and_a_vowel_list_stay_text() {
+		let stutter = "\"Uhh... Miss Witch\\, I\\- I\\- I think you've been mistaken...\\. Here\\, I even have the warranty I got from 'Zemernai'...\"";
+		assert_eq!(strip(stutter), stutter);
+		let vowels = " Her lips quivered\\, forming silent a\\, e\\, i\\, o\\, u's\\, as if she couldn't decide what to say next\\.";
+		assert_eq!(strip(vowels), vowels);
+	}
+
+	#[aidoku_test]
+	fn a_dotted_glitch_line_is_not_a_spelling() {
+		let glitch = " L\\.\\.\\.o\\.\\.\\.s\\.\\.\\.i\\.\\.\\.n\\.\\.\\.g\\.\\.\\.\\.\\.\\.c\\.\\.\\.o\\.\\.\\.n\\.\\.\\.n\\.\\.\\.e\\.\\.\\.c\\.\\.\\.t\\.\\.\\.i\\.\\.\\.o\\.\\.\\.n";
+		assert_eq!(strip(glitch), glitch);
 	}
 
 	#[aidoku_test]
