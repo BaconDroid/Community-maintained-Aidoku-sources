@@ -394,14 +394,22 @@ fn is_prose(ch: char) -> bool {
 		|| (0x2000..=0x206F).contains(&c)
 }
 
-fn strip_foreign(line: &str) -> String {
+// One removal loop for the three rules: `find` returns the occurrence in the
+// plain view, `base` draws the span it gives up, and the shared tail - map
+// back to the source, drain, squash, take a pair beside the removal point
+// unless a sentence end went with it - runs the same for every rule.
+fn strip_with(
+	line: &str,
+	find: impl Fn(&[char]) -> Option<(usize, usize)>,
+	base: impl Fn(&[char], usize, usize) -> (usize, usize),
+) -> String {
 	let mut text: Vec<char> = line.chars().collect();
 	loop {
 		let (plain, map) = plain_view(&text);
-		let Some((start, end)) = (0..plain.len()).find_map(|at| foreign_word(&plain, at)) else {
+		let Some((start, end)) = find(&plain) else {
 			break;
 		};
-		let (from, to) = removal_span(&plain, start, end, spelled_span(&plain, start, end));
+		let (from, to) = removal_span(&plain, start, end, base(&plain, start, end));
 		let (from, to) = source_span(&text, &map, from, to);
 		if to <= from {
 			break;
@@ -416,10 +424,7 @@ fn strip_foreign(line: &str) -> String {
 		}
 		// A pair beside the removal point goes with it: the word wore marks
 		// between it and the pair, so the pair was not "beside" until now.
-		let next: Vec<usize> = (resume..text.len())
-			.filter(|at| !text[*at].is_whitespace())
-			.collect();
-		let Some(&open) = next.first() else {
+		let Some(open) = (resume..text.len()).find(|&at| !text[at].is_whitespace()) else {
 			continue;
 		};
 		if pair_close(text[open]).is_some()
@@ -432,42 +437,20 @@ fn strip_foreign(line: &str) -> String {
 	text.into_iter().collect()
 }
 
+fn strip_foreign(line: &str) -> String {
+	strip_with(
+		line,
+		|plain| (0..plain.len()).find_map(|at| foreign_word(plain, at)),
+		spelled_span,
+	)
+}
+
 fn strip_spelled(line: &str) -> String {
-	let mut text: Vec<char> = line.chars().collect();
-	loop {
-		let (plain, map) = plain_view(&text);
-		let Some((start, end)) = (0..plain.len()).find_map(|at| spelled_word(&plain, at)) else {
-			break;
-		};
-		let (from, to) = removal_span(&plain, start, end, spelled_span(&plain, start, end));
-		let (from, to) = source_span(&text, &map, from, to);
-		if to <= from {
-			break;
-		}
-		let last = text[to - 1];
-		text.drain(from..to);
-		let resume = squash(&mut text, from);
-		// A pair past a sentence end the removal took belongs to the next
-		// sentence: it was never "beside" the run.
-		if is_sentence_end(last) {
-			continue;
-		}
-		// A pair beside the removal point goes with it: the word wore marks
-		// between it and the pair, so the pair was not "beside" until now.
-		let next: Vec<usize> = (resume..text.len())
-			.filter(|at| !text[*at].is_whitespace())
-			.collect();
-		let Some(&open) = next.first() else {
-			continue;
-		};
-		if pair_close(text[open]).is_some()
-			&& let Some(close) = scan_close(&text, open)
-		{
-			text.drain(open..=close);
-			squash(&mut text, open);
-		}
-	}
-	text.into_iter().collect()
+	strip_with(
+		line,
+		|plain| (0..plain.len()).find_map(|at| spelled_word(plain, at)),
+		spelled_span,
+	)
 }
 
 // An uppercase letter after the dot begins a sentence, it does not extend a
@@ -552,42 +535,10 @@ fn sentence_span(text: &[char], at: usize) -> (usize, usize) {
 }
 
 fn strip_site(line: &str) -> String {
-	let mut text: Vec<char> = line.chars().collect();
-	loop {
-		let (plain, map) = plain_view(&text);
-		let Some((start, end)) = first_site(&plain) else {
-			break;
-		};
-		let (sentence_from, sentence_to) = sentence_span(&plain, start);
-		let (from, to) = removal_span(&plain, start, end, (sentence_from, sentence_to + 1));
-		let (from, to) = source_span(&text, &map, from, to);
-		if to <= from {
-			break;
-		}
-		let last = text[to - 1];
-		text.drain(from..to);
-		let resume = squash(&mut text, from);
-		// A pair past a sentence end the removal took belongs to the next
-		// sentence: it was never "beside" the run.
-		if is_sentence_end(last) {
-			continue;
-		}
-		// A pair beside the removal point goes with it: the word wore marks
-		// between it and the pair, so the pair was not "beside" until now.
-		let next: Vec<usize> = (resume..text.len())
-			.filter(|at| !text[*at].is_whitespace())
-			.collect();
-		let Some(&open) = next.first() else {
-			continue;
-		};
-		if pair_close(text[open]).is_some()
-			&& let Some(close) = scan_close(&text, open)
-		{
-			text.drain(open..=close);
-			squash(&mut text, open);
-		}
-	}
-	text.into_iter().collect()
+	strip_with(line, first_site, |plain, start, _| {
+		let (from, to) = sentence_span(plain, start);
+		(from, to + 1)
+	})
 }
 
 /// The fence a document is inside: the marker of the run that opened it,
