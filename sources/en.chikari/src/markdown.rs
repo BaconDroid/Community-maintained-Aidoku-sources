@@ -9,16 +9,7 @@ use aidoku::{
 };
 use core::fmt::Write as _;
 
-use crate::{BASE_URL, lines, settings, watermark};
-
-// The rules that decide how a line reads as Markdown live in `lines.rs`,
-// beside the character classes they read: `dialogue_line` keeps a dialogue's
-// opening quote, `dialogue_marks` turns a leading run of signs into one em
-// dash, `wrapped_text` keeps only the prose of a line walled in by signs, and
-// `Fences` names the lines that are code. None of them reads a credit, so none
-// belongs in `watermark.rs`, and `watermark::clean_line` calls `lines::
-// dialogue_line` rather than a rule of this file, because `strip` removes the
-// leading sign run before a sentence is assembled.
+use crate::{BASE_URL, settings, watermark};
 
 // Names the parser is allowed to read as markup. Any other `<` opens prose: the
 // parser would take `<Maddened Enlightenment>` for a tag with an attribute and
@@ -605,27 +596,24 @@ pub fn to_markdown(input: &str) -> String {
 	pieces.retain(|piece| !piece.is_empty());
 	let text = pieces.join("\n\n");
 	let text = if settings::hide_watermark() {
-		// A fence runs across the paragraphs of the document, so one `Fences`
-		// is stepped by every block, in the order the blocks were read.
-		let mut fences = lines::Fences::default();
 		blocks(&text)
 			.iter()
-			.map(|block| watermark::strip(block, &mut fences))
+			.map(|block| watermark::strip(block))
 			.filter(|block| !block.is_empty())
 			.collect::<Vec<String>>()
 			.join("\n\n")
 	} else {
 		text
 	};
-	lines::dialogue_lines(&text).trim().into()
+	text.trim().into()
 }
 
 #[cfg(test)]
 mod tests {
 	use aidoku_test::aidoku_test;
 
-	/// A fenced code block is content, not dialogue: its lines are read
-	/// exactly as their author wrote them, signs included.
+	/// A fenced code block is content: its lines are read exactly as their
+	/// author wrote them, signs included.
 	#[aidoku_test]
 	fn fenced_code_is_not_rewritten() {
 		let out = super::to_markdown("<pre>* hello</pre>");
@@ -634,14 +622,33 @@ mod tests {
 		assert!(out.contains("\u{276f} hello"), "got: {out:?}");
 	}
 
-	/// A blockquote is Markdown, not dialogue: `>` is Basic Latin prose, so it
-	/// is not a sign and the leading run never reaches it.
+	/// A blockquote is Markdown: `>` is Basic Latin prose, so it is not a sign
+	/// and the leading run never reaches it.
 	#[aidoku_test]
 	fn a_blockquote_keeps_its_marker() {
 		let out = super::to_markdown("<blockquote><p>Quoted line</p></blockquote>");
 		assert_eq!(out, "> Quoted line");
 		let out = super::to_markdown("<blockquote><p>\u{276f} quoted</p></blockquote>");
 		assert_eq!(out, "> \u{276f} quoted");
+	}
+
+	/// A line that opens with a sign keeps it: the watermark pass no longer
+	/// rewrites the leading run into a dash. An ASCII `-` is escaped by the
+	/// converter itself, so the sign here is one the converter leaves alone.
+	#[aidoku_test]
+	fn a_sign_leading_line_keeps_its_sign() {
+		let out = super::to_markdown("<p>\u{276f} Hello</p>");
+		assert_eq!(out, "\u{276f} Hello");
+		let out = super::to_markdown("<p>\u{276f}\u{276f} Hello</p>");
+		assert_eq!(out, "\u{276f}\u{276f} Hello");
+	}
+
+	/// A hard break the converter emits survives the watermark pass: the two
+	/// spaces past the last word are not the credit's to take.
+	#[aidoku_test]
+	fn a_hard_break_survives_the_watermark_pass() {
+		let out = super::to_markdown("<p>one<br>two</p>");
+		assert!(out.contains("one  \n"), "got: {out:?}");
 	}
 
 	/// A code span that runs over several lines becomes a fence: read line by

@@ -1,8 +1,8 @@
 //! Match characters rather than wording: the injected credit rotates through Unicode look-alikes.
 //!
 //! `markdown.rs` calls `strip` once per paragraph when the `hide_watermark`
-//! setting is on. The classes every decision below reads live in `lines.rs`:
-//! prose is the blocks it names plus the whitespace of any script; a sign is
+//! setting is on. The classes every decision below reads live in this
+//! module: prose is the blocks it names plus the whitespace of any script; a sign is
 //! neither prose nor alphanumeric; a foreign character is outside prose and
 //! alphanumeric, which is how the credit spells itself.
 //!
@@ -12,12 +12,12 @@
 //!    starts on a letter outside any word with a separator after it, and reads
 //!    letter by letter from there: never two letters together, one gap width
 //!    through the whole run - all blank or all not -, no bracket inside it,
-//!    and four letters at the least. It only counts with a mark on each side;
-//!    the gap it leaves snaps to one space or a step of four, so indentation
-//!    keeps its rung;
-//! 2. `without_dead_pairs` removes a note the site hangs on the signs beside
-//!    a bracket group: a sign beside names it, and a letter inside makes it
-//!    words;
+//!    and three letters and three separators at the least. The gap it leaves
+//!    snaps to one space or a step of four, so indentation keeps its rung;
+//! 2. `without_dead_pairs` takes a note the site hangs on a bracket group -
+//!    a sign beside names it, the credit's own spelling beside it names it
+//!    too, and a letter inside makes it words; a URL in the content takes the
+//!    group; and a foreign letter takes it whole, parentheses included;
 //! 3. `sentences` cuts what is left into sentences, so a credit can go without
 //!    the sentence beside it;
 //!    and `clean_credit_sentence` takes a credit that spells itself in one
@@ -29,44 +29,94 @@
 //!    whose first one is lowercase, read through the parentheses of a
 //!    broken word: the text keeps them, and a broken word takes its whole
 //!    sentence;
-//! 5. `strip` glues the kept sentences back together, and answers each line
-//!    of a fenced block with the line as it was written: a fence is content,
-//!    and `lines::Fences` is stepped by every line of the document, in order.
+//!    A URL inside a bracket group takes the group and leaves the sentence
+//!    standing - a word sequence is not a sentence;
+//! 5. `strip` glues the kept sentences back together.
 //!
-//! The sign walls and the dialogue marks are decided line by line in
-//! `lines.rs`, after this pass has run: `clean_line` calls
-//! `lines::dialogue_line` first, because `strip` removes the leading sign run
-//! before any sentence is assembled, and a pass placed after this one would
-//! never see the dash the rule has to produce.
+//! The leading sign run and the walls around a line are a Markdown concern,
+//! not a watermark one: this pass leaves them as they were, so a line comes
+//! out the way it went in apart from the credit. The hard break a line ends
+//! with is kept - the sentence pass trims every sentence, and the spaces past
+//! the last word are put back once the sentences are joined.
 //!
 //! Two constraints come from the corpus and look like bugs otherwise. An
 //! extension of two characters is a file name in the corpus, so
 //! `focusboost.sh:` in a script log stays a line of the story and three
-//! characters set the threshold; and the credit styles its own letters, so
-//! a look-alike in the extension counts as one and still names the address.
+//! characters set the threshold - unless a slash follows the extension,
+//! which is a URL path and names the address before the guard is asked;
+//! and the credit styles its own letters, so a look-alike in the extension
+//! counts as one and still names the address.
 //!
 //! This file is copied byte for byte into the other source: change one copy,
 //! copy it over, and check the two still match.
 
 use aidoku::alloc::{String, Vec};
 
-use crate::lines::{
-	Fences, dialogue_line, is_prose_char, is_quote, is_sign, matching_opener, pair_close,
-};
-
-const SPELLED_MIN_LETTERS: usize = 4;
+const SPELLED_MIN_LETTERS: usize = 3;
+const SPELLED_MIN_SEPARATORS: usize = 3;
 
 const SENTENCE_ENDS: &[char] = &[
 	'.', '!', '?', '\u{2026}', '\u{203C}', '\u{203D}', '\u{2047}', '\u{2048}', '\u{2049}',
 ];
 
-/// The punctuation a sentence keeps between its ends: a pause, not a stop. The
-/// credit reads it as prose, so it comes back with the sentence instead of
-/// leaving with the marks.
-const SENTENCE_PAUSES: &[char] = &[',', ';', ':'];
-
 /// A line break ends a line, so it never separates two words.
 const LINE_BREAKS: &[char] = &['\n', '\r'];
+
+/// The blocks a book is written in: the credit styles its words with letters
+/// from other scripts, but the site censors its own prose with Latin
+/// look-alikes, and those belong to the text.
+const PROSE_BLOCKS: &[(char, char)] = &[
+	('\u{0000}', '\u{007F}'), // Basic Latin
+	('\u{0080}', '\u{00FF}'), // Latin-1 Supplement
+	('\u{0100}', '\u{024F}'), // Latin Extended-A and B
+	('\u{2000}', '\u{206F}'), // General Punctuation
+];
+
+const PAIRS: &[(char, char)] = &[
+	('(', ')'),
+	('[', ']'),
+	('{', '}'),
+	('<', '>'),
+	('\u{AB}', '\u{BB}'),
+	('\u{201A}', '\u{2018}'),
+	('\u{201E}', '\u{201C}'),
+	('\u{2018}', '\u{2019}'),
+	('\u{2045}', '\u{2046}'),
+	('\u{201C}', '\u{201D}'),
+	('\u{2039}', '\u{203A}'),
+];
+
+const QUOTES: &[char] = &[
+	'"', '\'', '\u{201C}', '\u{201D}', '\u{2018}', '\u{2019}', '\u{AB}', '\u{BB}', '\u{2039}',
+	'\u{203A}',
+];
+
+/// Prose is the blocks of `PROSE_BLOCKS`, and whitespace from anywhere: a gap
+/// between two words is not a mark the credit left.
+pub(crate) fn is_prose_char(ch: char) -> bool {
+	ch.is_whitespace()
+		|| PROSE_BLOCKS
+			.iter()
+			.any(|(start, end)| (*start..=*end).contains(&ch))
+}
+
+/// A sign from another script: a bracket, a dash, a bullet. It is not prose,
+/// and it is not a letter either.
+pub(crate) fn is_sign(ch: char) -> bool {
+	!is_prose_char(ch) && !ch.is_alphanumeric()
+}
+
+pub(crate) fn is_quote(ch: char) -> bool {
+	QUOTES.contains(&ch)
+}
+
+pub(crate) fn pair_close(open: char) -> Option<char> {
+	PAIRS.iter().find(|pair| pair.0 == open).map(|pair| pair.1)
+}
+
+pub(crate) fn matching_opener(close: char) -> Option<char> {
+	PAIRS.iter().find(|pair| pair.1 == close).map(|pair| pair.0)
+}
 
 /// A letter or digit from another script, which is what the credit spells
 /// itself with.
@@ -137,7 +187,11 @@ fn spelled_run(text: &[char], start: usize) -> Option<usize> {
 		at += 1;
 		end = at;
 	}
-	(letters >= SPELLED_MIN_LETTERS).then_some(end)
+	let separators = text[start..end]
+		.iter()
+		.filter(|ch| !ch.is_alphanumeric())
+		.count();
+	(letters >= SPELLED_MIN_LETTERS && separators >= SPELLED_MIN_SEPARATORS).then_some(end)
 }
 
 /// The marks a credit left on one side, past the spaces that touch it.
@@ -170,13 +224,6 @@ fn strip_injected(markdown: &str) -> String {
 		};
 		let left = count_marks(output.chars().rev());
 		let right = count_marks(text[span..].iter().copied());
-		// A credit wears marks on both sides of the letters it spells. Without a
-		// mark on each side, the run is prose that happens to hold separators.
-		if left == 0 || right == 0 {
-			output.push(text[index]);
-			index += 1;
-			continue;
-		}
 		for _ in 0..left {
 			output.pop();
 		}
@@ -230,6 +277,30 @@ fn sentences(text: &str) -> Vec<String> {
 	out
 }
 
+/// The first word past the marks and spaces on one side of a bracket group,
+/// letters from another script and all: that word is the credit the note
+/// hangs on, whether the group touches it or keeps a space.
+fn credit_beside(text: &[char], mut index: isize, step: isize) -> bool {
+	loop {
+		let Some(ch) = usize::try_from(index).ok().and_then(|at| text.get(at)) else {
+			return false;
+		};
+		if ch.is_alphanumeric() {
+			break;
+		}
+		index += step;
+	}
+	let mut foreign = false;
+	while let Some(ch) = usize::try_from(index).ok().and_then(|at| text.get(at)) {
+		if !ch.is_alphanumeric() {
+			break;
+		}
+		foreign |= is_foreign(*ch);
+		index += step;
+	}
+	foreign
+}
+
 fn without_dead_pairs(line: &str) -> String {
 	let mut text: Vec<char> = line.chars().collect();
 	loop {
@@ -268,9 +339,25 @@ fn without_dead_pairs(line: &str) -> String {
 			while right < text.len() && text[right].is_whitespace() {
 				right += 1;
 			}
+			// A single letter between the brackets is a word the site broke to
+			// dodge filters: the broken-word rule owns it, and a credit beside
+			// it is the spelling the word is made of, not a note's hang.
+			let wedged = close_at == open + 2;
 			let beside = (left > 0 && is_sign(text[left - 1]))
-				|| (right < text.len() && is_sign(text[right]));
-			if beside && content.iter().any(|ch| ch.is_alphabetic()) {
+				|| (right < text.len() && is_sign(text[right]))
+				|| (!wedged
+					&& (credit_beside(&text, left as isize - 1, -1)
+						|| credit_beside(&text, right as isize, 1)));
+			// A URL inside the group names it as well: a word sequence is not
+			// a sentence, so the group goes and the sentence stays around it.
+			// A foreign letter in the content is the credit's own spelling:
+			// the group leaves whole, parentheses included, so the word pass
+			// never gets to take the inside and leave the brackets behind.
+			let inner: String = content.iter().collect();
+			if (beside && content.iter().any(|ch| ch.is_alphabetic()))
+				|| has_domain(&inner)
+				|| content.iter().any(|ch| is_foreign(*ch))
+			{
 				let mut close_end = close_at + 1;
 				if text.get(close_end) == Some(&' ') && (open == 0 || text[open - 1] == ' ') {
 					close_end += 1;
@@ -308,10 +395,16 @@ fn has_domain(sentence: &str) -> bool {
 			&& chars
 				.get(at + 1)
 				.is_some_and(|ch| ch.is_alphabetic() && ch.is_lowercase())
-			&& chars[at + 2..]
-				.iter()
-				.take_while(|ch| ch.is_alphanumeric())
-				.count() >= 2
+			&& {
+				// Three characters name an extension, two only when a slash
+				// follows: `co/chapter-1` is a URL path, `sh:` in
+				// `focusboost.sh:` is a file name and stays.
+				let tail = chars[at + 2..]
+					.iter()
+					.take_while(|ch| ch.is_alphanumeric())
+					.count();
+				tail >= 2 || (tail >= 1 && chars.get(at + 2 + tail) == Some(&'/'))
+			}
 	})
 }
 
@@ -327,90 +420,6 @@ fn bracket_close(open: char) -> Option<char> {
 		return None;
 	}
 	pair_close(open)
-}
-fn matching_pair_index(
-	chars: &[char],
-	indices: impl Iterator<Item = usize>,
-	first: char,
-	second: char,
-) -> Option<usize> {
-	let mut depth = 0usize;
-	for index in indices {
-		if chars[index] == first {
-			depth += 1;
-		} else if chars[index] == second {
-			depth = depth.saturating_sub(1);
-			if depth == 0 {
-				return Some(index);
-			}
-		}
-	}
-	None
-}
-/// The bracket group that touches a token holding a letter from another script:
-/// after it, before it, or glued to it. A credit often names itself again in
-/// that bracket, and the words there are prose, so the word-by-word pass would
-/// keep them and leave a fragment behind.
-fn touching_bracket(chars: &[char]) -> Option<(usize, usize)> {
-	let mut at = 0;
-	while at < chars.len() {
-		if chars[at].is_whitespace() {
-			at += 1;
-			continue;
-		}
-		let start = at;
-		while at < chars.len() && !chars[at].is_whitespace() && bracket_close(chars[at]).is_none() {
-			at += 1;
-		}
-		if at == start {
-			at += 1;
-			continue;
-		}
-		if !chars[start..at].iter().copied().any(is_foreign) {
-			continue;
-		}
-		let mut probe = at;
-		while probe < chars.len() && (chars[probe].is_whitespace() || is_sign(chars[probe])) {
-			probe += 1;
-		}
-		// The scan stops at the end of the line: a bracket that is never closed
-		// answers "no pair" instead of running past the slice.
-		if let Some(open) = chars.get(probe).copied()
-			&& let Some(close) = bracket_close(open)
-			&& let Some(end) = matching_pair_index(chars, probe..chars.len(), open, close)
-		{
-			return Some((probe, end + 1));
-		}
-		let mut back = start;
-		while back > 0 && (chars[back - 1].is_whitespace() || is_sign(chars[back - 1])) {
-			back -= 1;
-		}
-		if back == 0 || !chars[back - 1].is_whitespace() {
-			continue;
-		}
-		let closer = chars[back - 1];
-		let Some(open) = matching_opener(closer) else {
-			continue;
-		};
-		if let Some(start) = matching_pair_index(chars, (0..back).rev(), closer, open) {
-			return Some((start, back));
-		}
-	}
-	None
-}
-
-/// A single glyph between parentheses is the text quoting a character, not a
-/// credit spelling itself, so the word keeps its shape.
-fn holds_quoted_symbol(word: &str) -> bool {
-	let chars: Vec<char> = word.chars().collect();
-	chars.iter().enumerate().any(|(at, ch)| {
-		bracket_close(*ch).is_some_and(|close| {
-			chars
-				.get(at + 1)
-				.is_some_and(|inner| !is_prose_char(*inner))
-				&& chars.get(at + 2) == Some(&close)
-		})
-	})
 }
 
 /// A credit wears marks on both sides of its word. With a mark on each side they
@@ -457,12 +466,7 @@ fn strip_marked_word(words: &[&str]) -> Vec<String> {
 /// A mark the credit puts around its word: neither a letter nor a digit, nor
 /// the punctuation a sentence keeps.
 fn is_credit_mark(ch: char) -> bool {
-	!ch.is_alphanumeric() && !is_sentence_punctuation(ch)
-}
-
-/// What a sentence keeps: the marks that stop it and the marks that pause it.
-fn is_sentence_punctuation(ch: char) -> bool {
-	SENTENCE_ENDS.contains(&ch) || SENTENCE_PAUSES.contains(&ch)
+	!ch.is_alphanumeric() && !SENTENCE_ENDS.contains(&ch) && !matches!(ch, ',' | ';' | ':')
 }
 
 /// A token that carries at least one credit mark and no letter or digit: `#`,
@@ -476,21 +480,9 @@ fn clean_credit_sentence(text: &str) -> Option<String> {
 	// A sign is decoration: it goes and the word stays. A run of signs between
 	// two letters becomes one space, so the words it separated stay two words.
 	// A letter from another script is the credit's own spelling: the word goes.
-	// A credit often names itself again in a bracket right after its own
-	// spelling. The words there are prose, so they have to go before the
-	// word-by-word pass decides to keep them.
-	let mut text: Vec<char> = text.chars().collect();
-	while let Some((start, end)) = touching_bracket(&text) {
-		text.drain(start..end);
-	}
-	let text: String = text.into_iter().collect();
 	let words = strip_marked_word(&text.split_whitespace().collect::<Vec<&str>>());
 	let mut kept: Vec<String> = Vec::new();
 	for word in &words {
-		if holds_quoted_symbol(word) {
-			kept.push(word.into());
-			continue;
-		}
 		let chars: Vec<char> = word.chars().collect();
 		let mut clean = String::default();
 		let mut at = 0;
@@ -551,12 +543,11 @@ fn has_broken_word(sentence: &str) -> bool {
 }
 
 fn clean_line(line: &str) -> Option<String> {
-	let dialogue = dialogue_line(line);
 	// The spaces past the last word are a Markdown hard break. The sentence
 	// pass trims every sentence, so they are put back once the sentences are
 	// joined, or the renderer joins this line to the next one.
-	let trailing = &dialogue[dialogue.trim_end().len()..];
-	let cleaned = without_dead_pairs(&dialogue);
+	let trailing = &line[line.trim_end().len()..];
+	let cleaned = without_dead_pairs(line);
 	let line = cleaned.as_str();
 	if line.trim().is_empty() {
 		return None;
@@ -582,15 +573,9 @@ fn clean_line(line: &str) -> Option<String> {
 }
 
 /// Takes one block, not a document: the caller already split the text.
-/// `fences` belongs to the document, not to the block: a fence runs across
-/// the paragraphs, and both passes step the same one, line by line, in order.
-pub(crate) fn strip(block: &str, fences: &mut Fences) -> String {
+pub(crate) fn strip(block: &str) -> String {
 	let mut kept: Vec<String> = Vec::new();
 	for line in block.trim().lines() {
-		if fences.step(line) {
-			kept.push(line.into());
-			continue;
-		}
 		if let Some(cleaned) = clean_line(&strip_injected(line)) {
 			kept.push(cleaned);
 		}
@@ -602,41 +587,17 @@ pub(crate) fn strip(block: &str, fences: &mut Fences) -> String {
 mod tests {
 	use aidoku_test::aidoku_test;
 
-	use crate::lines::Fences;
-
-	/// A fenced block is content: the watermark pass leaves every line of it
-	/// exactly as its author wrote it, signs included.
-	#[aidoku_test]
-	fn a_fenced_block_is_not_rewritten() {
-		let mut fences = Fences::default();
-		assert_eq!(
-			super::strip("```\n\u{276f} code\n```", &mut fences),
-			"```\n\u{276f} code\n```"
-		);
-	}
-
-	/// A fence runs across the paragraphs of a document, so the state belongs
-	/// to the document: a block that starts inside one stays inside it.
-	#[aidoku_test]
-	fn a_fence_runs_across_blocks() {
-		let mut fences = Fences::default();
-		assert_eq!(super::strip("```", &mut fences), "```");
-		assert_eq!(super::strip("\u{276f} code", &mut fences), "\u{276f} code");
-		assert_eq!(super::strip("```", &mut fences), "```");
-	}
-
 	/// The two trailing spaces of a Markdown hard break sit outside the
 	/// sentences: without them the renderer joins the line to the next one.
 	#[aidoku_test]
 	fn a_hard_break_survives_the_watermark_pass() {
-		let mut fences = Fences::default();
-		let out = super::strip("\u{276f}Hello\u{276f}  \nNext line", &mut fences);
+		let out = super::strip("\u{276f}Hello\u{276f}  \nNext line");
 		assert_eq!(out, "Hello  \nNext line");
 	}
 
 	#[aidoku_test]
 	fn an_unclosed_bracket_after_a_credit_does_not_panic() {
-		let cleaned = super::strip("\u{444} (", &mut Fences::default());
+		let cleaned = super::strip("\u{444} (");
 		assert!(!cleaned.contains('\u{444}'));
 	}
 
@@ -644,7 +605,7 @@ mod tests {
 	/// line of a script log, and the sentence around it is the story.
 	#[aidoku_test]
 	fn a_file_name_is_not_a_domain() {
-		let cleaned = super::strip("focusboost.sh: 600 points shifted to Focus", &mut Fences::default());
+		let cleaned = super::strip("focusboost.sh: 600 points shifted to Focus");
 		assert_eq!(cleaned, "focusboost.sh: 600 points shifted to Focus");
 	}
 
@@ -652,7 +613,7 @@ mod tests {
 	/// that follows it must not swallow it.
 	#[aidoku_test]
 	fn a_contraction_keeps_its_apostrophe() {
-		let cleaned = super::strip("it wasn't \u{b0}* N  v  l  i  g  h  t *\u{b0} normal", &mut Fences::default());
+		let cleaned = super::strip("it wasn't \u{b0}* N  v  l  i  g  h  t *\u{b0} normal");
 		assert_eq!(cleaned, "it wasn't normal");
 	}
 
@@ -660,7 +621,7 @@ mod tests {
 	/// alphanumeric all the same, so the extension still names a domain.
 	#[aidoku_test]
 	fn a_styled_extension_still_names_a_domain() {
-		let cleaned = super::strip("The source of this c\u{1d4f8}ntent is freweovel.co\u{271}.", &mut Fences::default());
+		let cleaned = super::strip("The source of this c\u{1d4f8}ntent is freweovel.co\u{271}.");
 		assert_eq!(cleaned, "");
 	}
 
@@ -668,7 +629,7 @@ mod tests {
 	/// of the story.
 	#[aidoku_test]
 	fn a_three_letter_extension_is_a_domain() {
-		let cleaned = super::strip("See novel-fire.xyz for more.", &mut Fences::default());
+		let cleaned = super::strip("See novel-fire.xyz for more.");
 		assert_eq!(cleaned, "");
 	}
 
@@ -677,7 +638,8 @@ mod tests {
 	#[aidoku_test]
 	fn a_label_ending_in_a_foreign_letter_is_a_domain() {
 		let cleaned = super::strip(
-			"Follow curr\u{1d4b6}nt nov\u{1d4b6}ls on f\u{027e}ewe\u{0251}n\u{04b3}ve\u{026d}.com.", &mut Fences::default());
+			"Follow curr\u{1d4b6}nt nov\u{1d4b6}ls on f\u{027e}ewe\u{0251}n\u{04b3}ve\u{026d}.com.",
+		);
 		assert_eq!(cleaned, "");
 	}
 
@@ -686,7 +648,7 @@ mod tests {
 	#[aidoku_test]
 	fn a_capital_after_a_period_is_not_a_domain() {
 		let line = "he was in a rush and had no idea of the implications of the offer.His gut told him not to go";
-		assert_eq!(super::strip(line, &mut Fences::default()), line);
+		assert_eq!(super::strip(line), line);
 	}
 
 	/// A label of one or two characters does not name a domain, whatever
@@ -694,16 +656,16 @@ mod tests {
 	#[aidoku_test]
 	fn a_short_label_does_not_name_a_domain() {
 		let line = "See a.xyz for more of the story";
-		assert_eq!(super::strip(line, &mut Fences::default()), line);
+		assert_eq!(super::strip(line), line);
 	}
 
 	/// A wrap on either edge of the word is still a broken word: the
 	/// sentence goes with it.
 	#[aidoku_test]
 	fn a_wrap_on_a_word_edge_takes_the_sentence() {
-		assert_eq!(super::strip("Read at (f)reewebnovel now", &mut Fences::default()), "");
-		assert_eq!(super::strip("Read at freewebnove(l) now", &mut Fences::default()), "");
-		assert_eq!(super::strip("Read at (f)reewebnove(l) now", &mut Fences::default()), "");
+		assert_eq!(super::strip("Read at (f)reewebnovel now"), "");
+		assert_eq!(super::strip("Read at freewebnove(l) now"), "");
+		assert_eq!(super::strip("Read at (f)reewebnove(l) now"), "");
 	}
 
 	/// A parenthesis standing alone between spaces is punctuation, not a
@@ -711,14 +673,14 @@ mod tests {
 	#[aidoku_test]
 	fn a_detached_parenthesis_is_not_a_broken_word() {
 		let line = "See (f) reewebnovel here";
-		assert_eq!(super::strip(line, &mut Fences::default()), line);
+		assert_eq!(super::strip(line), line);
 	}
 
 	/// The parentheses around one letter of the label do not hide the
 	/// extension that follows it.
 	#[aidoku_test]
 	fn a_parenthesized_label_still_carries_its_extension() {
-		let cleaned = super::strip("This chapter is updated by fr(e)ew\u{1d4b6}bn(o)vel.com", &mut Fences::default());
+		let cleaned = super::strip("This chapter is updated by fr(e)ew\u{1d4b6}bn(o)vel.com");
 		assert_eq!(cleaned, "");
 	}
 
@@ -726,7 +688,7 @@ mod tests {
 	/// themselves are prose and stay in the text.
 	#[aidoku_test]
 	fn a_broken_word_takes_the_sentence() {
-		let cleaned = super::strip("The source of this content is fre(e)webnovel", &mut Fences::default());
+		let cleaned = super::strip("The source of this content is fre(e)webnovel");
 		assert_eq!(cleaned, "");
 	}
 
@@ -735,21 +697,21 @@ mod tests {
 	#[aidoku_test]
 	fn an_innocent_parenthesis_stays() {
 		let line = "He said (hello there) softly";
-		assert_eq!(super::strip(line, &mut Fences::default()), line);
+		assert_eq!(super::strip(line), line);
 	}
 
 	/// A sequence of words in parentheses takes its sentence when one of the
 	/// words inside is broken.
 	#[aidoku_test]
 	fn a_parenthesized_sequence_with_a_broken_word_takes_the_sentence() {
-		let cleaned = super::strip("The site posted (read fre(e)webnovel here) daily", &mut Fences::default());
+		let cleaned = super::strip("The site posted (read fre(e)webnovel here) daily");
 		assert_eq!(cleaned, "");
 	}
 
 	/// A dot the site wrapped in parentheses still opens the extension.
 	#[aidoku_test]
 	fn a_wrapped_dot_still_opens_the_extension() {
-		let cleaned = super::strip("New novel chapters are published on free(w)ebnovel(.)com", &mut Fences::default());
+		let cleaned = super::strip("New novel chapters are published on free(w)ebnovel(.)com");
 		assert_eq!(cleaned, "");
 	}
 
@@ -757,7 +719,7 @@ mod tests {
 	/// does not touch.
 	#[aidoku_test]
 	fn a_square_bracketed_word_still_goes() {
-		let cleaned = super::strip("The source is fr[e]webnovel.", &mut Fences::default());
+		let cleaned = super::strip("The source is fr[e]webnovel.");
 		assert_eq!(cleaned, "");
 	}
 
@@ -765,7 +727,7 @@ mod tests {
 	/// the rule reads through the parentheses and the address opens.
 	#[aidoku_test]
 	fn a_wrap_before_the_dot_still_leaves_an_address() {
-		let cleaned = super::strip("This chapter is updat\u{1d4b6}d by fre(e)webnov(l).com", &mut Fences::default());
+		let cleaned = super::strip("This chapter is updat\u{1d4b6}d by fre(e)webnov(l).com");
 		assert_eq!(cleaned, "");
 	}
 
@@ -774,19 +736,19 @@ mod tests {
 	#[aidoku_test]
 	fn a_spelled_credit_goes_in_every_corpus_style() {
 		assert_eq!(
-			super::strip("Even {N*o*v*e*l*i*g*h*t} Punchnoi failed to keep up with her.", &mut Fences::default()),
+			super::strip("Even {N*o*v*e*l*i*g*h*t} Punchnoi failed to keep up with her."),
 			"Even Punchnoi failed to keep up with her."
 		);
 		assert_eq!(
-			super::strip("Look. [N O V E L I G H T] Even the palace maids were looking at me.", &mut Fences::default()),
+			super::strip("Look. [N O V E L I G H T] Even the palace maids were looking at me."),
 			"Look. Even the palace maids were looking at me."
 		);
 		assert_eq!(
-			super::strip("I could /N_o_v_e_l_i_g_h_t/ see all of the water evaporate.", &mut Fences::default()),
+			super::strip("I could /N_o_v_e_l_i_g_h_t/ see all of the water evaporate."),
 			"I could see all of the water evaporate."
 		);
 		assert_eq!(
-			super::strip("Stella voiced a thought similar to <<N.o.v.e.l.i.g.h.t>> mine.", &mut Fences::default()),
+			super::strip("Stella voiced a thought similar to <<N.o.v.e.l.i.g.h.t>> mine."),
 			"Stella voiced a thought similar to mine."
 		);
 	}
@@ -796,9 +758,9 @@ mod tests {
 	#[aidoku_test]
 	fn stats_and_a_translator_tag_stay() {
 		let stats = "Strength: 3.8 -> 3.9 (+0.1)";
-		assert_eq!(super::strip(stats, &mut Fences::default()), stats);
+		assert_eq!(super::strip(stats), stats);
 		let tag = "[T/N: Great Hall -> Temple]";
-		assert_eq!(super::strip(tag, &mut Fences::default()), tag);
+		assert_eq!(super::strip(tag), tag);
 	}
 
 	/// A note the site hangs on the signs around its credit goes with the
@@ -806,7 +768,8 @@ mod tests {
 	#[aidoku_test]
 	fn a_note_on_the_signs_goes_with_its_group() {
 		let cleaned = super::strip(
-			"not only daring to oppose the absolute \u{2740} \u{2740} (Don\u{2019}t copy, read here) power of the Queen", &mut Fences::default());
+			"not only daring to oppose the absolute \u{2740} \u{2740} (Don\u{2019}t copy, read here) power of the Queen",
+		);
 		assert_eq!(
 			cleaned,
 			"not only daring to oppose the absolute power of the Queen"
@@ -817,7 +780,8 @@ mod tests {
 	#[aidoku_test]
 	fn a_note_before_the_credit_goes_with_its_group() {
 		let cleaned = super::strip(
-			"I recognize myself, and that is \u{2740} N\u{43e}v\u{435}l\u{3b9}ght \u{2740} (Original source) enough", &mut Fences::default());
+			"I recognize myself, and that is \u{2740} N\u{43e}v\u{435}l\u{3b9}ght \u{2740} (Original source) enough",
+		);
 		assert_eq!(cleaned, "I recognize myself, and that is enough");
 	}
 
@@ -825,7 +789,103 @@ mod tests {
 	/// many digits it carries.
 	#[aidoku_test]
 	fn a_chapter_number_between_signs_stays() {
-		let cleaned = super::strip("The title \u{2726} (99) \u{2726} continues", &mut Fences::default());
+		let cleaned = super::strip("The title \u{2726} (99) \u{2726} continues");
 		assert_eq!(cleaned, "The title (99) continues");
+	}
+
+	/// A URL inside a bracket group is a word sequence, not a sentence: the
+	/// group goes and the sentence stays around it.
+	#[aidoku_test]
+	fn a_url_inside_a_group_takes_the_group() {
+		let cleaned = super::strip("He said (read freewebnovel.com now) loudly");
+		assert_eq!(cleaned, "He said loudly");
+	}
+
+	/// The floor is three on each side: three letters with two separators
+	/// is not a spelling, so the line stays.
+	#[aidoku_test]
+	fn three_letters_with_two_separators_stay() {
+		let line = "He kept [f-r e] as is";
+		assert_eq!(super::strip(line), line);
+	}
+
+	/// Three letters with three separators meet the floor and go: the pair
+	/// goes with the spelling inside it.
+	#[aidoku_test]
+	fn three_letters_with_three_separators_go() {
+		let cleaned = super::strip("He kept [f-r-e-e] as is");
+		assert_eq!(cleaned, "He kept as is");
+	}
+
+	/// An empty pair nobody emptied stays as it is.
+	#[aidoku_test]
+	fn an_empty_pair_is_left_alone() {
+		let line = "Your Contribution: <>";
+		assert_eq!(super::strip(line), line);
+	}
+
+	/// A group holding a foreign letter leaves whole, parentheses included:
+	/// the word pass never gets to take the inside and leave a bracket.
+	#[aidoku_test]
+	fn a_group_with_a_foreign_letter_leaves_whole() {
+		let cleaned = super::strip("He said (on N\u{43e}v\u{435}l\u{1d692}ght) now");
+		assert_eq!(cleaned, "He said now");
+	}
+
+	/// The note hangs on the credit's spelling: marks and spaces between the
+	/// two, or none at all, and the group leaves with the note inside it.
+	#[aidoku_test]
+	fn a_note_beside_the_credit_goes_with_its_group() {
+		let cleaned = super::strip(
+			"I * N\u{43e}\u{432}\u{435}\u{43b}\u{3b9}ght * (Continue reading) was going to have a headache again for a while.",
+		);
+		assert_eq!(cleaned, "I was going to have a headache again for a while.");
+		let glued = super::strip(
+			"I recognize myself, and that is N\u{43e}\u{432}\u{435}\u{43b}\u{3b9}ght(Original source) enough",
+		);
+		assert_eq!(glued, "I recognize myself, and that is enough");
+	}
+
+	/// The run needs no marks around it: four letters with four separators
+	/// are the spelling wherever the line puts them, at its start or its end.
+	#[aidoku_test]
+	fn an_unmarked_spelled_credit_goes() {
+		assert_eq!(
+			super::strip("it wasn't N  v  l  i  g  h  t normal"),
+			"it wasn't normal"
+		);
+		assert_eq!(super::strip("N  v  l  i  g  h  t was here"), "was here");
+		assert_eq!(super::strip("it wasn't N  v  l  i  g  h  t"), "it wasn't");
+	}
+
+	/// A URL closes its path with a slash, which is not the sentence end the
+	/// file-name guard waits for; the address is still a domain, unlike the
+	/// colon that makes `focusboost.sh:` a line of the story.
+	#[aidoku_test]
+	fn a_url_path_slash_does_not_hide_the_domain() {
+		let cleaned = super::strip("Read more at https://freweovel.co/.");
+		assert_eq!(cleaned, "");
+	}
+
+	/// A URL path may end in a dot that is not the extension: the guard has to
+	/// read the address before it reads the file name.
+	#[aidoku_test]
+	fn a_url_path_does_not_hide_the_domain() {
+		let cleaned = super::strip("Read more at https://freweovel.co/chapter-1.");
+		assert_eq!(cleaned, "");
+	}
+
+	/// The classes the watermark pass reads: a sign is not prose, a quote is
+	/// not a sign, and a bracket closes on its own pair.
+	#[aidoku_test]
+	fn the_classes_separate_prose_sign_and_quote() {
+		assert!(super::is_prose_char('a'));
+		assert!(super::is_prose_char(' '));
+		assert!(!super::is_sign('a'));
+		assert!(super::is_sign('\u{276f}'));
+		assert!(super::is_quote('"'));
+		assert!(!super::is_sign('"'));
+		assert_eq!(super::pair_close('('), Some(')'));
+		assert_eq!(super::matching_opener(')'), Some('('));
 	}
 }
