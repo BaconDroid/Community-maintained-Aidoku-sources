@@ -255,6 +255,11 @@ fn spelled_word(text: &[char], at: usize) -> Option<(usize, usize)> {
 		if text[cursor + 1..next].iter().any(|ch| is_pair_mark(*ch)) {
 			break;
 		}
+		// A gap that runs into a glued word belongs to the word, not to the
+		// spelling: the next letter has to stand alone too.
+		if text.get(next + 1).is_some_and(|ch| ch.is_alphanumeric()) {
+			break;
+		}
 		// One gap width through the whole run: all blank or all not. A run that
 		// mixes a sign with a space is prose the site did not spell.
 		let blank = text[cursor + 1..next].iter().any(|ch| ch.is_whitespace());
@@ -313,14 +318,18 @@ fn plain_view(text: &[char]) -> (Vec<char>, Vec<usize>) {
 		})
 		.collect();
 	let view: Vec<char> = unescaped.iter().map(|at| text[*at]).collect();
-	let marks: Vec<usize> = narrow_pairs(&view)
+	let mut hidden = Vec::with_capacity(view.len());
+	hidden.resize(view.len(), false);
+	for at in narrow_pairs(&view)
 		.into_iter()
 		.flat_map(|(open, close)| [open, close])
-		.collect();
+	{
+		hidden[at] = true;
+	}
 	let mut plain: Vec<char> = Vec::with_capacity(text.len());
 	let mut map: Vec<usize> = Vec::with_capacity(text.len());
 	for at in 0..view.len() {
-		if marks.contains(&at) {
+		if hidden[at] {
 			continue;
 		}
 		plain.push(view[at]);
@@ -334,13 +343,25 @@ fn plain_view(text: &[char]) -> (Vec<char>, Vec<usize>) {
 // does the backslash markdown put before a mark the rules read.
 fn source_span(text: &[char], map: &[usize], from: usize, to: usize) -> (usize, usize) {
 	let mut start = map.get(from).copied().unwrap_or(text.len());
+	// A hidden pair mark wraps the first removed character: the view skipped
+	// the marks, but the removal takes them with their letter.
+	if start > 0
+		&& pair_close(text[start - 1]).is_some()
+		&& scan_close(text, start - 1).is_some_and(|close| close > start)
+	{
+		start -= 1;
+	}
 	if start > 0
 		&& text[start - 1] == '\\'
 		&& text.get(start).is_some_and(|ch| !ch.is_alphanumeric())
 	{
 		start -= 1;
 	}
-	let end = if to < map.len() { map[to] } else { text.len() };
+	let mut end = if to < map.len() { map[to] } else { text.len() };
+	// The backslash that escapes the first retained character stays with it.
+	if end > 0 && text[end - 1] == '\\' && text.get(end).is_some_and(|ch| !ch.is_alphanumeric()) {
+		end -= 1;
+	}
 	(start, end)
 }
 
@@ -453,10 +474,9 @@ pub fn first_site(text: &[char]) -> Option<(usize, usize)> {
 	let view: Vec<char> = kept.iter().map(|at| text[*at]).collect();
 	let (v_start, v_end) = (0..view.len()).find_map(|at| dot_site(&view, at))?;
 	let start = kept[v_start];
-	let after = kept.get(v_end).copied().unwrap_or(text.len());
-	let end = (after..text.len())
-		.find(|at| !matches!(text[*at], '(' | ')'))
-		.unwrap_or(text.len());
+	// The span ends after the last character the scan matched: a paren the
+	// view stepped over stays outside it, so a pair around the name is read.
+	let end = kept[v_end - 1] + 1;
 	Some((start, end))
 }
 
@@ -551,26 +571,93 @@ fn strip_site(line: &str) -> String {
 	text.into_iter().collect()
 }
 
-pub fn strip(block: &str) -> String {
+/// The fence a document is inside: the marker of the run that opened it,
+/// and how wide that run was. It belongs to the document, not to a block:
+/// a fence runs across the paragraphs, so one value is stepped by every
+/// block in the order the blocks were read.
+#[derive(Default)]
+pub struct Fences {
+	open: Option<(char, usize)>,
+}
+
+/// The run of backticks or tildes a line starts with: the marker, how wide
+/// the run is, and what follows it.
+fn fence_run(line: &str) -> Option<(char, usize, &str)> {
+	let trimmed = line.trim_start();
+	let first = trimmed.chars().next()?;
+	if first != '`' && first != '~' {
+		return None;
+	}
+	let width = trimmed.chars().take_while(|ch| *ch == first).count();
+	(width >= 3).then_some((first, width, &trimmed[width..]))
+}
+
+impl Fences {
+	/// Step one line, in document order, and answer whether the line is code:
+	/// a fence marker, or a line inside a fence. A fence closes only on a run
+	/// of its own marker, at least as wide as the run that opened it, with
+	/// nothing after it. A backtick fence takes no backtick in its opening
+	/// line, so a line of prose that starts with inline code is not a fence.
+	pub fn step(&mut self, line: &str) -> bool {
+		let Some((marker, width, rest)) = fence_run(line) else {
+			return self.open.is_some();
+		};
+		let Some((open_marker, open_width)) = self.open else {
+			if marker == '`' && rest.contains('`') {
+				return false;
+			}
+			self.open = Some((marker, width));
+			return true;
+		};
+		if marker == open_marker && width >= open_width && rest.trim().is_empty() {
+			self.open = None;
+		}
+		true
+	}
+}
+
+pub fn strip(block: &str, fences: &mut Fences) -> String {
+	let lines: Vec<&str> = block.lines().collect();
 	let mut kept: Vec<String> = Vec::new();
-	for line in block.lines() {
-		let cleaned = strip_foreign(&strip_spelled(&strip_site(line)));
-		if cleaned == line {
-			kept.push(line.into());
+	for (at, line) in lines.iter().enumerate() {
+		if fences.step(line) {
+			kept.push((*line).into());
 			continue;
 		}
-		let cleaned = cleaned.trim();
-		if !cleaned.is_empty() {
-			kept.push(cleaned.into());
+		// A blockquote marker opens the line: the rules clean the body.
+		let marks = line.chars().take_while(|&ch| ch == '>').count();
+		let spaces = line.chars().skip(marks).take_while(|&ch| ch == ' ').count();
+		let (marker, body) = line.split_at(marks + spaces);
+		let cleaned = strip_foreign(&strip_spelled(&strip_site(body)));
+		if cleaned == body {
+			kept.push((*line).into());
+			continue;
 		}
+		let mut cleaned = String::from(cleaned.trim());
+		if cleaned.is_empty() {
+			continue;
+		}
+		// The two spaces that made the newline a hard break go back when
+		// another line follows.
+		if line.ends_with("  ") && at + 1 < lines.len() {
+			cleaned.push_str("  ");
+		}
+		let mut joined = String::from(marker);
+		joined.push_str(&cleaned);
+		kept.push(joined);
 	}
 	kept.join("\n").trim_end().into()
 }
 
 #[cfg(test)]
 mod tests {
-	use super::{PAIRS, SENTENCE_ENDS, pair_close, strip};
+	use super::{Fences, PAIRS, SENTENCE_ENDS, pair_close, strip as strip_document};
+	use aidoku::alloc::String;
 	use aidoku_test::aidoku_test;
+
+	fn strip(line: &str) -> String {
+		strip_document(line, &mut Fences::default())
+	}
 
 	#[aidoku_test]
 	fn a_spelled_credit_goes_in_every_corpus_style() {
@@ -668,6 +755,65 @@ mod tests {
 		);
 		assert_eq!(strip("N  v  l  i  g  h  t was here"), "was here");
 		assert_eq!(strip("it wasn't N  v  l  i  g  h  t"), "it wasn't");
+	}
+
+	#[aidoku_test]
+	fn a_gap_that_runs_into_a_word_is_not_a_spelling() {
+		assert_eq!(strip("a-b-c-dog"), "a-b-c-dog");
+		assert_eq!(strip("a-b-c-d"), "");
+	}
+
+	#[aidoku_test]
+	fn the_pair_marks_go_with_the_letter_they_wrapped() {
+		assert_eq!(strip("(f)-r-e-e here"), "here");
+		assert_eq!(strip("(a) (b) N  v  l  i  g  h  t here"), "here");
+	}
+
+	#[aidoku_test]
+	fn an_escape_stays_with_the_mark_it_protects() {
+		assert_eq!(strip("X /f-r-e-e/\\*italic*"), "X \\*italic*");
+	}
+
+	#[aidoku_test]
+	fn the_url_span_stops_at_the_last_url_character() {
+		assert_eq!(
+			strip("Before. (A note. Read abc.com). After."),
+			"Before. After."
+		);
+	}
+
+	#[aidoku_test]
+	fn a_quote_keeps_its_marker_when_the_body_survives() {
+		assert_eq!(
+			strip("> Read freweovel.com now. The gate opened."),
+			"> The gate opened."
+		);
+		assert_eq!(strip("> Read freweovel.com now."), "");
+	}
+
+	#[aidoku_test]
+	fn a_hard_break_survives_an_edited_line() {
+		assert_eq!(
+			strip("Read freweovel.com now. The gate opened.  \nShe ran."),
+			"The gate opened.  \nShe ran."
+		);
+	}
+
+	#[aidoku_test]
+	fn a_fence_keeps_its_lines_across_blocks() {
+		let mut fences = Fences::default();
+		assert_eq!(
+			strip_document("```\necho ready", &mut fences),
+			"```\necho ready"
+		);
+		assert_eq!(
+			strip_document("curl https://example.com\n```", &mut fences),
+			"curl https://example.com\n```"
+		);
+		assert_eq!(
+			strip_document("See frewebnovel.com for more.", &mut fences),
+			""
+		);
 	}
 
 	#[aidoku_test]

@@ -206,6 +206,23 @@ fn convert_inline_code(element: &Element, output: &mut String) {
 	if raw.is_empty() {
 		return;
 	}
+	// A span that runs over several lines cannot stay inline: read line by
+	// line, a sign-leading line inside it would be rewritten, and Markdown
+	// folds the line breaks of a code span into spaces anyway. A fence keeps
+	// every byte the author wrote, and both passes leave a fence alone.
+	if raw.contains('\n') {
+		break_before_block(output);
+		let fence = "`".repeat(3.max(longest_backtick_run(&raw) + 1));
+		output.push_str(&fence);
+		output.push('\n');
+		output.push_str(&raw);
+		if !raw.ends_with('\n') {
+			output.push('\n');
+		}
+		output.push_str(&fence);
+		output.push_str("\n\n");
+		return;
+	}
 	let ticks = longest_backtick_run(&raw) + 1;
 	for _ in 0..ticks {
 		output.push('`');
@@ -579,9 +596,12 @@ pub fn to_markdown(input: &str) -> String {
 	pieces.retain(|piece| !piece.is_empty());
 	let text = pieces.join("\n\n");
 	let text = if settings::hide_watermark() {
+		// A fence runs across the paragraphs of the document, so one `Fences`
+		// is stepped by every block, in the order the blocks were read.
+		let mut fences = watermark::Fences::default();
 		blocks(&text)
 			.iter()
-			.map(|block| watermark::strip(block))
+			.map(|block| watermark::strip(block, &mut fences))
 			.filter(|block| !block.is_empty())
 			.collect::<Vec<String>>()
 			.join("\n\n")
@@ -589,4 +609,15 @@ pub fn to_markdown(input: &str) -> String {
 		text
 	};
 	text.trim().into()
+}
+
+#[cfg(test)]
+mod tests {
+	use aidoku_test::aidoku_test;
+
+	#[aidoku_test]
+	fn multiline_inline_code_becomes_a_fence() {
+		let out = super::to_markdown("x<code>a\nb</code>y");
+		assert!(out.contains("```\na\nb\n```"), "got {out:?}");
+	}
 }
