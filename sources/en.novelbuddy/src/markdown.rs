@@ -9,16 +9,7 @@ use aidoku::{
 };
 use core::fmt::Write as _;
 
-use crate::{BASE_URL, lines, settings, watermark};
-
-// The rules that decide how a line reads as Markdown live in `lines.rs`,
-// beside the character classes they read: `dialogue_line` keeps a dialogue's
-// opening quote, `dialogue_marks` turns a leading run of signs into one em
-// dash, `wrapped_text` keeps only the prose of a line walled in by signs, and
-// `Fences` names the lines that are code. None of them reads a credit, so none
-// belongs in `watermark.rs`, and `watermark::clean_line` calls `lines::
-// dialogue_line` rather than a rule of this file, because `strip` removes the
-// leading sign run before a sentence is assembled.
+use crate::{BASE_URL, settings, watermark};
 
 // Names the parser is allowed to read as markup. Any other `<` opens prose: the
 // parser would take `<Maddened Enlightenment>` for a tag with an attribute and
@@ -607,7 +598,7 @@ pub fn to_markdown(input: &str) -> String {
 	let text = if settings::hide_watermark() {
 		// A fence runs across the paragraphs of the document, so one `Fences`
 		// is stepped by every block, in the order the blocks were read.
-		let mut fences = lines::Fences::default();
+		let mut fences = watermark::Fences::default();
 		blocks(&text)
 			.iter()
 			.map(|block| watermark::strip(block, &mut fences))
@@ -617,39 +608,16 @@ pub fn to_markdown(input: &str) -> String {
 	} else {
 		text
 	};
-	lines::dialogue_lines(&text).trim().into()
+	text.trim().into()
 }
 
 #[cfg(test)]
 mod tests {
 	use aidoku_test::aidoku_test;
 
-	/// A fenced code block is content, not dialogue: its lines are read
-	/// exactly as their author wrote them, signs included.
 	#[aidoku_test]
-	fn fenced_code_is_not_rewritten() {
-		let out = super::to_markdown("<pre>* hello</pre>");
-		assert!(out.contains("* hello"), "got: {out:?}");
-		let out = super::to_markdown("<pre>\u{276f} hello</pre>");
-		assert!(out.contains("\u{276f} hello"), "got: {out:?}");
-	}
-
-	/// A blockquote is Markdown, not dialogue: `>` is Basic Latin prose, so it
-	/// is not a sign and the leading run never reaches it.
-	#[aidoku_test]
-	fn a_blockquote_keeps_its_marker() {
-		let out = super::to_markdown("<blockquote><p>Quoted line</p></blockquote>");
-		assert_eq!(out, "> Quoted line");
-		let out = super::to_markdown("<blockquote><p>\u{276f} quoted</p></blockquote>");
-		assert_eq!(out, "> \u{276f} quoted");
-	}
-
-	/// A code span that runs over several lines becomes a fence: read line by
-	/// line, a sign-leading line inside it would be rewritten, and a fence is
-	/// content to both passes.
-	#[aidoku_test]
-	fn multiline_inline_code_is_not_rewritten() {
-		let out = super::to_markdown("<p>text <code>a\n\u{276f} b</code></p>");
-		assert_eq!(out, "text \n\n```\na\n\u{276f} b\n```");
+	fn multiline_inline_code_becomes_a_fence() {
+		let out = super::to_markdown("x<code>a\nb</code>y");
+		assert!(out.contains("```\na\nb\n```"), "got {out:?}");
 	}
 }

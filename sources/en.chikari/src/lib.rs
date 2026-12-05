@@ -8,7 +8,6 @@ use aidoku::{
 };
 
 mod helpers;
-mod lines;
 mod markdown;
 mod models;
 mod mtl;
