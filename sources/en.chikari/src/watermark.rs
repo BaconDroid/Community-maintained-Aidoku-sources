@@ -531,31 +531,50 @@ fn foreign_word(text: &[char], at: usize) -> Option<(usize, usize)> {
 		.iter()
 		.filter(|ch| ch.is_alphabetic() && !is_prose(**ch))
 		.count();
-	// A brand matches the whole token: ASCII letters equal (case aside),
-	// styled letters stand in - digits and fragments fail (`freewebnovel123`).
-	let matches = |brand: &str| {
-		let mut want = brand.chars();
-		word.iter().all(|ch| {
-			want.next().is_some_and(|w| {
-				if ch.is_ascii_alphabetic() {
-					ch.to_ascii_lowercase() == w
-				} else {
-					ch.is_alphabetic()
+	let letters = word.iter().filter(|ch| ch.is_alphabetic()).count();
+	let ascii = word.iter().filter(|ch| ch.is_ascii_alphabetic()).count();
+	// Three name-free readings of a credit word: most of it outside the
+	// prose blocks (a garble or a fully styled name - the ratio only fires
+	// when its own sentence holds at most two English words and the word is
+	// not pure CJK, so a gloss or an onomatopoeia in prose stays prose), a
+	// few styled letters spiked into an ASCII word (the obfuscation the
+	// old site list read by name), and MIN_FOREIGN alone.
+	let cjk = word
+		.iter()
+		.all(|ch| !ch.is_alphabetic() || is_prose(*ch) || is_cjk(*ch));
+	let ratio = letters >= 2 && foreign * 2 >= letters && !cjk && {
+		let (from, to) = sentence_span(text, at);
+		let mut words = 0;
+		let mut in_word = false;
+		for (i, ch) in text[from..to].iter().enumerate() {
+			if i + from >= at && i + from < end {
+				continue;
+			}
+			if ch.is_ascii_alphabetic() {
+				if !in_word {
+					words += 1;
+					in_word = true;
 				}
-			})
-		}) && want.next().is_none()
+			} else {
+				in_word = false;
+			}
+		}
+		words <= 2
 	};
-	let brand = [
-		"freewebnovel",
-		"novelbuddy",
-		"novelfire",
-		"novelplanet",
-		"novelight",
-	]
-	.iter()
-	.any(|b| matches(b));
-	let exact = matches("freewebnovel");
-	((foreign >= MIN_FOREIGN) || ((foreign >= 1 || exact) && brand)).then_some((at, end))
+	let spike = ascii >= 5 && foreign >= 1 && foreign * 4 <= letters;
+	((foreign >= MIN_FOREIGN) || ratio || spike).then_some((at, end))
+}
+
+fn is_cjk(ch: char) -> bool {
+	let c = u32::from(ch);
+	(0x1100..=0x11FF).contains(&c)
+		|| (0x2E80..=0x2FFF).contains(&c)
+		|| (0x3040..=0x30FF).contains(&c)
+		|| (0x3400..=0x4DBF).contains(&c)
+		|| (0x4E00..=0x9FFF).contains(&c)
+		|| (0xA960..=0xA97F).contains(&c)
+		|| (0xAC00..=0xD7AF).contains(&c)
+		|| (0xF900..=0xFAFF).contains(&c)
 }
 
 fn is_prose(ch: char) -> bool {
@@ -619,17 +638,35 @@ fn strip_foreign(line: &str) -> String {
 		line,
 		|plain| (0..plain.len()).find_map(|at| foreign_word(plain, at)),
 		|plain, start, end| {
-			// Below MIN_FOREIGN the word only names a site: the whole sentence
-			// is the credit (`...content is freewebnovel` leaves nothing);
-			// at MIN_FOREIGN the word gives up its worn marks only.
+			// A word outside the prose blocks gives up its worn marks when
+			// English prose surrounds it, and the whole sentence when little
+			// English is left around it - the end-of-line credit shape
+			// (` Google search word.` leaves nothing).
 			let foreign = plain[start..end]
 				.iter()
 				.filter(|ch| ch.is_alphabetic() && !is_prose(**ch))
 				.count();
-			if foreign >= MIN_FOREIGN {
-				spelled_span(plain, start, end)
-			} else {
+			let (from, to) = sentence_span(plain, start);
+			let mut words = 0;
+			let mut in_word = false;
+			for (i, ch) in plain[from..to].iter().enumerate() {
+				let pos = from + i;
+				if pos >= start && pos < end {
+					continue;
+				}
+				if ch.is_ascii_alphabetic() {
+					if !in_word {
+						words += 1;
+						in_word = true;
+					}
+				} else {
+					in_word = false;
+				}
+			}
+			if foreign < MIN_FOREIGN || words <= 3 {
 				sentence_base(plain, start)
+			} else {
+				spelled_span(plain, start, end)
 			}
 		},
 	)
@@ -737,6 +774,18 @@ fn dot_site(view: &[char], dot: usize) -> Option<(usize, usize)> {
 fn sentence_span(text: &[char], at: usize) -> (usize, usize) {
 	let mut start = 0;
 	for candidate in (0..at).rev() {
+		// A speech closed to the left ends the sentence the credit is in:
+		// the tail starts after the quote, the dialogue stays with itself
+		// (`He said "Hi there" Read cred.com now.` keeps the speech).
+		if text[candidate] == '"'
+			&& text[..candidate].iter().filter(|ch| **ch == '"').count() % 2 == 1
+		{
+			start = candidate + 1;
+			while start < text.len() && text[start].is_whitespace() {
+				start += 1;
+			}
+			break;
+		}
 		if closes_sentence(text, candidate) {
 			start = candidate + 1;
 			// Mirror the end side: closing punctuation and the gap after it
@@ -1027,6 +1076,10 @@ mod tests {
 			strip("He said \"Go.\" Read frewebnovel.com now."),
 			"He said \"Go.\""
 		);
+		assert_eq!(
+			strip("He said \"Hi there\" Read freweovel.com now."),
+			"He said \"Hi there\""
+		);
 		assert_eq!(strip("<<Wait.>> frewebnovel.com"), "<<Wait.>>");
 	}
 
@@ -1075,7 +1128,7 @@ mod tests {
 	}
 
 	#[aidoku_test]
-	fn the_brand_arm_fires_only_on_the_whole_token() {
+	fn a_shaped_credit_is_read_without_a_name_list() {
 		assert_eq!(
 			strip("The sourc𝗲 of this content is fre\\(e\\)webnovel"),
 			""
@@ -1085,6 +1138,7 @@ mod tests {
 			""
 		);
 		assert_eq!(strip("Read latest chapters at f\\(r\\)eewebnov𝒆l Only"), "");
+		assert_eq!(strip("\"\u{ACA}\u{17A9}*\u{419}\u{1F4D}<\u{E2B}\""), "");
 		assert_eq!(
 			strip(" Only Punchnoi\\, the Iron Fist\\, managed to keep pace with her—barely\\."),
 			" Only Punchnoi\\, the Iron Fist\\, managed to keep pace with her—barely\\."
@@ -1209,6 +1263,14 @@ mod tests {
 		assert_eq!(
 			strip("He waited. The source of this content is frewebnovel.com."),
 			"He waited."
+		);
+		assert_eq!(
+			strip(
+				" Google search \u{1D5F3}\u{1D667}\u{1D626}\u{1D486}\u{1D464}\
+				\u{1D65A}\u{1D623}\u{1D663}\u{1D630}\u{1D603}\u{212F}\u{1D459}\\. \
+				\u{1D41C}\u{1D428}\u{1D45A} "
+			),
+			""
 		);
 	}
 

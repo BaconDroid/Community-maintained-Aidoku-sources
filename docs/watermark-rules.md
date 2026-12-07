@@ -165,6 +165,17 @@ what it looks for, when it stops) is in each rule below.
 | `source_span()` | the plain-view indices read back in the source text; the `\` goes with the mark it escapes |
 | `squash()` | closes the space the removal opened (one space, or nothing if the gap touches an edge) |
 
+### Point 0: scope
+
+**Premise.** The pass fires only on a credit's marks: a domain (`x.y`,
+rule 1), a spelled run (rule 2), or letters outside the prose blocks -
+inside the word (rule 3's three readings); marks around a word never
+fire on their own. A line that
+carries none of these is out of scope and stays: an ASCII notice
+(`stolen from novelbuddy`), a character name (`Punchnoi`), a plain
+phrase. That is the filter working, not a miss. No site or domain name
+is matched anywhere in the code.
+
 ### Rule 1: site name (URL)
 
 **Premise.** A dot: `x.y`. The domain is the whole token before the dot,
@@ -203,7 +214,10 @@ ellipsis prose (`I...don't...hmm`).
    *Exception*: a closing quote (`QUOTES`) standing directly before the site is the
    boundary when the quoted speech has no sentence end of its own - the base
    starts at the site (`He said "Hi there" freweovel.com now.` keeps the
-   quote).
+   quote). The same boundary fires when the speech closed to the left is
+   already finished: the scan stops right after that closing quote, so the
+   dialogue stays and only the credit leaves (`He said "Hi there" Read
+   freweovel.com now.` -> `He said "Hi there"`).
 4. **Widen: the pair.** *Starts*: both ends of the span. *Looks for*: left, a
    `PAIRS` opener; right, its matched closer, reachable by stepping through
    non-alphanumeric characters; the walk also stops at a sentence-end mark.
@@ -312,11 +326,24 @@ L\.\.\.o\.\.\.s
 
 ### Rule 3: foreign word
 
-**Premise.** A word containing letters outside the prose blocks (`is_prose`:
-prose blocks plus any whitespace), or a word that names a site brand (see
-*Threshold*).
+**Premise.** A word whose letters sit outside the prose blocks (`is_prose`:
+prose blocks plus any whitespace) reads as a credit **by shape**: no site
+name is listed anywhere in the code.
 
-**Threshold.** `MIN_FOREIGN` (3) foreign letters, **or** the word names a brand: the complete token matches `freewebnovel`, `novelbuddy`, `novelfire`, `novelplanet` or `novelight` position by position - every ASCII letter must equal the brand's (case aside), a styled letter may stand in a brand position, anything else (a digit, too short a fragment) fails - with at least 1 foreign letter, or the full match on `freewebnovel` (the domain-less ASCII credit). At 1 or 2 foreign letters alone a normal word with one styled character (`chapt𝒆r`, `sourc𝗲`) does not fire. The CJK gloss `요승\(妖僧\)` stays: two words with 2 foreign letters each and no matching token.
+**Threshold.** Three readings, all name-free:
+1. *Ratio* - at least half of the word's alphabetic letters sit outside
+   the prose blocks, **and** the word's own sentence holds at most two
+   English words besides it, **and** the word is not pure CJK. The two
+   guards keep prose safe: the CJK gloss and the Korean onomatopoeia
+   inside an English sentence never fire.
+2. *Spike* - at least 5 ASCII letters carrying 1 or more letters outside
+   the prose blocks, at most a quarter of the letters (the styled letters
+   planted inside an ASCII word). This is what catches the domain-less
+   Delve credits.
+3. `MIN_FOREIGN` (3) foreign letters on their own.
+
+At 1 or 2 foreign letters with no spike and no ratio a normal word with
+one styled character (`chapt𝒆r`) does not fire.
 
 **Steps.**
 1. **View.** `plain_view()`: the line without escapes or single-letter pairs.
@@ -324,13 +351,10 @@ prose blocks plus any whitespace), or a word that names a site brand (see
    previous char is not alphanumeric (word start). *Looks for*: the word =
    the full alphanumeric run; counts its alphabetic letters that sit
    **outside the prose blocks** (`is_prose`: prose blocks plus any
-   whitespace). *Threshold*: `MIN_FOREIGN` (3) foreign letters, or the word
-   names a brand (the complete token matches a brand listed at the
-   threshold position by position: equal ASCII letters, styled letters in
-   brand positions, digits and short fragments excluded) with at least 1
-   foreign letter, or the full `freewebnovel` match. *Stops*: at the end of the alphanumeric run;
+   whitespace). *Threshold*: the three shape readings of *Threshold*
+   above - ratio with its two guards, spike, `MIN_FOREIGN` (3). *Stops*: at the end of the alphanumeric run;
    otherwise the next word is tried.
-3. **Base.** *Starts*: the found word. *Looks for*: two cases — below `MIN_FOREIGN` foreign letters the word only names a brand, so its base is the whole sentence (rule 1's construction: previous sentence end to next, quote guard); at `MIN_FOREIGN` or more it gives up its worn marks, same as rule 2 (`spelled_span()`: nearest non-whitespace marks, one per turn per side, stop at the first alphanumeric; empty side -> everything left on the other side leaves). *Stops*: the sentence end (brand case) or the first alphanumeric (marks case).
+3. **Base.** *Starts*: the found word. *Looks for*: two cases - when little English is left in the word's sentence (at most 3 English words outside it, which holds for every word below `MIN_FOREIGN` by construction of the find) the whole sentence goes (rule 1's construction: previous sentence end to next, quote guard, closed-speech barrier); with `MIN_FOREIGN` or more foreign letters **and** more English around it the word gives up its worn marks, same as rule 2 (`spelled_span()`: nearest non-whitespace marks, one per turn per side, stop at the first alphanumeric; empty side -> everything left on the other side leaves). *Stops*: the sentence end or the first alphanumeric (marks case).
 4. **Widen: the pair.** *Starts*: both ends of the word. *Looks for*: left,
    a `PAIRS` opener; right, its matched closer, reachable by stepping
    through non-alphanumeric characters; the walk also stops at a
@@ -349,7 +373,7 @@ prose blocks plus any whitespace), or a word that names a site brand (see
    *Exception*: if the removal consumed a sentence end that closes (a
    space follows it), the pair belongs to the next sentence and stays.
 8. **Loop.** Back to step 1 with the line already reduced; every foreign word
-   or brand found is removed.
+   found is removed.
 
 **Examples.**
 ```
@@ -376,8 +400,8 @@ Read latest chapters at f\(r\)eewebnov𝒆l Only
 
 | Element | Rule 1 (URL) | Rule 2 (spelled) | Rule 3 (foreign) |
 |:--|:--|:--|:--|
-| Threshold | `MIN_SIDE` + `MIN_DOMAIN` | `MIN_LETTERS` + `MIN_SEPARATORS` | `MIN_FOREIGN` + brand |
-| Base span | whole sentence | marks + letters | sentence (brand) / marks + letters |
+| Threshold | `MIN_SIDE` + `MIN_DOMAIN` | `MIN_LETTERS` + `MIN_SEPARATORS` | shape: ratio / spike / `MIN_FOREIGN` |
+| Base span | whole sentence | marks + letters | sentence (little English around) / marks + letters |
 | Pair widening | `removal_span()` | `removal_span()` | `removal_span()` |
 | Pair reading | `pair_of()` | `pair_of()` | `pair_of()` |
 | Unescaped view | `plain_view()` | `plain_view()` | `plain_view()` |
