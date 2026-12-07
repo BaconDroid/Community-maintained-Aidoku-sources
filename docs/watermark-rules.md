@@ -1,632 +1,439 @@
-# Règles de nettoyage des crédits
+# Watermark rules - internal trace
 
-Document interne. Il ne part **jamais** en amont : les PR upstream ne contiennent
-que `sources/en.chikari/` et `sources/en.novelbuddy/`, jamais ce dossier `docs/`.
+Internal trace of the stable rule text, kept in the repo so the rules outlive
+the threads that shaped them. **Never sent upstream**: upstream PRs carry only
+`sources/en.chikari/` and `sources/en.novelbuddy/`, never this `docs/` folder.
+The living specification is issue 63 (French) and the PR 58 body (English
+mirror); this file is a snapshot of that text and should only move when the
+rules themselves move. Volatile status (test counts, FP/FN tallies, review
+history) lives there, not here.
 
-Il décrit ce que fait `watermark.rs` et surtout **pourquoi**, avec les mesures qui
-ont tranché chaque choix. Les chiffres viennent d'un corpus de 127 chapitres :
-94 chapitres de quatre romans plus les chapitres 41 à 51 de quatre autres.
+---
 
-## Le fichier
+The watermark detector for `en.chikari` and `en.novelbuddy`, watermark-only: both
+`watermark.rs` copies stay byte-identical, and every rule is stated in this body,
+the French mirror of issue #63.
 
-| | |
-|:--|:--|
-| Code | `sources/en.chikari/src/watermark.rs` |
-| Copie | `sources/en.novelbuddy/src/watermark.rs`, **identique octet pour octet** |
-| Idem pour | `markdown.rs` et `mtl.rs` |
-| Appelé par | `markdown.rs`, une fois **par paragraphe**, si le réglage `hide_watermark` est actif |
-| Taille | 679 lignes |
+Three detections carry the pass, in this order: **URL**, **spelled credit**,
+**foreign word**. Each reads a run outward from its own ends and removes it in
+one span: the rule's own base (the site's sentence, or the marks the run wore
+beside itself), widened on both sides to the pair `pair_of()` finds - the
+pair, the marks and the base leave together. After removing a word or
+sentence, a pair beside the removal point goes with it too when the pair
+holds a letter; a letterless pair is text and stays.
 
-Toute modification se fait dans une copie puis se recopie dans l'autre. Vérifier
-après : `md5sum` des deux doit être égal.
+## Constants
 
-## Le modèle
-
-Trois définitions portent tout le reste.
-
-**Prose** : trois blocs, plus les blancs de n'importe où.
-
-| Bloc | Plage |
-|:--|:--|
-| Basic Latin | `0x0000`-`0x007F` |
-| Latin-1 Supplement | `0x0080`-`0x00FF` |
-| General Punctuation | `0x2000`-`0x206F` |
-
-Les blancs Unicode s'ajoutent (`is_whitespace`), parce qu'une espace idéographique
-n'est pas une marque du crédit mais un trou entre deux mots.
-
-**Signe** : ni prose, ni alphanumérique. Un crochet CJK, un tiret cadratin exotique,
-une puce.
-
-**Étranger** : hors prose **et** alphanumérique. Une lettre ou un chiffre d'un autre
-script, ce avec quoi le crédit s'écrit.
-
-Attention : `*`, `°`, `-`, `/`, `{`, `}` sont **dans** les blocs de prose. Ils ne sont
-donc jamais des signes au sens strict, mais la règle 1 les consomme quand même parce
-que son test est << ni alphanumérique, ni blanc >>.
-
-## Les règles, dans l'ordre
-
-La chaîne actuelle comporte six étapes. Elle vise d'abord les références de site ou de
-groupe qui apparaissent **au milieu du récit**. Les notes d'auteur (`Edited by`, `E/N`)
-et les notes de traducteur (`T/N`) n'ont pas de statut protégé : elles peuvent rester,
-être tronquées ou partir si une règle utile les touche aussi.
-
-Une règle ne reste pas uniquement parce qu'elle supprime une note. Elle doit soit
-retirer une référence de site ou de groupe, soit protéger du récit lisible, soit
-réparer une structure nécessaire au nettoyage. Une suppression qui ne produit qu'un
-gain sur `Edited by`, `T/N` ou `E/N` est un coût sans bénéfice et doit être retirée.
-
-### 1. Le crédit épelé - `strip_injected`
-
-**Détection** : une lettre, puis une alternance séparateur + lettre, **4 lettres
-minimum**, en partant d'une frontière de mot. Les guillemets ne sont pas traités comme
-des crochets : ils sont de la parole à garder.
-
-**Notre résultat** (`taming-the-villainesses`, chapitre 42) :
-
-```text
-I was wondering what to °* N  v  l i g h t *° do if she ran away.
--> I was wondering what to do if she ran away.
+```
+const MIN_LETTERS: usize = 3;      // rule 2
+const MIN_SEPARATORS: usize = 3;   // rule 2
+const MIN_SIDE: usize = 3;         // rule 1: y, and minimum letters in the domain
+const MIN_DOMAIN: usize = 6;       // rule 1: whole token before the dot
+const MIN_FOREIGN: usize = 3;      // rule 3
+const MAX_SPELL_SPAN: usize = 512; // rule 2: run ceiling
 ```
 
-**Upstream** : la ligne n'a aucun point avant le crédit, donc elle est supprimée en
-entier. La phrase réelle disparaît avec le crédit.
+## Prose blocks
 
-Les marques sont retirées de chaque côté indépendamment. L'espace restant est ramené
-à 1, ou au multiple de 4 inférieur pour conserver l'indentation. Le seuil est à
-**4 lettres** : sur 192 chapitres, 4 et 5 donnent exactement la même sortie. Le prix
-du seuil à 4 est connu : un sigle pointé de quatre lettres est pris pour un crédit.
-
-```text
-The agency is called N.A.S.A. and it is old.
--> The agency is called and it is old.
-```
-
-Le corpus n'en contient pas. On ajustera si un chapitre réel en apporte un.
-
-Un crédit écrit à la main n'a pas toujours un séparateur unique entre deux lettres :
-`°* N  v  l  i  g  h  t *°` en utilise deux. Le scan accepte donc **plusieurs**
-séparateurs entre deux lettres, sinon cette forme réelle passe sans être vue. Un
-crochet n'est pas un séparateur : il coupe la suite, ce qui sépare `NovlFir(.)nt` en
-deux jetons au lieu de les souder.
-
-### 2. Le marqueur de dialogue - `dialogue_line`
-
-Le **lead** est la suite de tête faite de signes, de guillemets et d'espaces.
-
-| Cas | Notre comportement | Upstream |
-|:--|:--|:--|
-| lead avec guillemet et signe, fermant trouvé après | garde l'ouvrant et la réplique | coupe selon la ligne et peut réinsérer le crédit avec le fermant |
-| lead sans fermant répondant | cadratin, fermant de paire orphelin retiré | aucune règle équivalente |
-| fermant de famille différente que l'ouvrant | l'ouvrant est remplacé par le guillemet qui attend ce fermant | dépend de sa réparation générique |
-
-Le remplacement est U+2014, jamais `-` ASCII : un tiret ASCII en tête de ligne peut
-créer une puce Markdown. La règle a changé 20 lignes du corpus dans les mesures de
-régression précédentes.
-
-**Le cas du fermant d'une autre famille**, parce que << conservé >> serait faux. Le
-code ne garde pas l'ouvrant : il garde un guillemet, celui qui attend le fermant réel.
-
-```text
-"Bonjour," dit-il.        ouvrant " attend " ; la ligne finit par "
--> "Bonjour," dit-il.     rien ne change, le fermant est celui attendu
-
-« Bonjour."               ouvrant « attend » ; aucun » ; la ligne finit par "
--> "Bonjour."             un fermant " attend un ouvrant " : c'est lui qui reste
-
-« Bonjour.                ouvrant « attend » ; rien pour refermer
--> — Bonjour.             le préfixe devient un cadratin
-```
-
-La troisième ligne est le cas << orphelin >> : le fermant qui appartenait au
-guillemet jeté part avec lui. C'est ce qui protège les 20 lignes du corpus qui
-ouvrent et ferment sur des familles différentes : elles gardent une citation
-cohérente au lieu d'un guillemet orphelin.
-
-### 3. Les paires mortes - `without_dead_pairs`
-
-Les guillemets sont exclus des suppressions. `PAIRS` reste la liste complète pour
-l'appariement, mais les règles qui suppriment ou cherchent un groupe passent par la
-version **PAIRS moins QUOTES**. Ainsi une réplique ne devient jamais un crochet de
-crédit.
-
-Pour les crochets, une pile apparie les types mélangés, puis les paires sont décidées
-de l'intérieur vers l'extérieur.
-
-| Contenu du groupe | Notre comportement | Upstream |
-|:--|:--|:--|
-| blanc | groupe supprimé | réparation générique |
-| signes + phrases lisibles | phrases propres conservées | coupe la ligne autour du premier bruit |
-| hors prose, aucune phrase entièrement propre | groupe supprimé | ligne supprimée |
-| prose pure, même un mot ou deux | groupe conservé | groupe conservé |
-| un seul caractère hors prose entre parenthèses | groupe conservé | selon sa réparation |
-
-La dernière ligne est le cas de la rune : `'(\u{16C7}).'` cite un glyphe, ce n'est pas
-un crédit. Le mot qui contient `(x)` avec un seul caractère hors prose est donc gardé
-tel quel, avant tout nettoyage.
-
-```text
-It was the runic letter '(\u{16C7}).' in the book.   -> inchangé
-It was the runic letter '(\u{16C7}).'                -> inchangé
-```
-
-La troisième ligne compte : un groupe de prose pure n'est pas jugé sur sa longueur.
-`(gambas)`, `(1)`, `(a [\] c)` restent, parce qu'ils ne portent aucun caractère hors
-prose. Une phrase n'est retirée que si elle contient du bruit, pas parce qu'elle est
-courte.
-
-Exemples réels, dans les deux sens :
-
-```text
-He said (to me. x done) end
--> He said (to me.) end          la phrase lisible reste, le bruit part
-
-Edited by: faker[T/N: join the dşçöŕd (here) for spoilers, ...]
--> Edited by: faker               aucune phrase entièrement propre : le groupe part
-
-She picked up (gambas) and left.
--> She picked up (gambas) and left.   deux mots, prose pure : rien ne change
-```
-
-La pile est importante pour les paires imbriquées. Retirer les guillemets de `PAIRS`
-semble plus simple, mais casse `quote_close` et laisse des fermants orphelins.
-
-### 4. Le découpage en phrases - `sentences`
-
-La règle coupe sur `. ! ? ...` et les variantes doubles, avale les fermants accolés,
-et exige un blanc après. `Lv. 7 > Lv. 8` donne trois phrases ; `word.word` n'en donne
-qu'une.
-
-**Mesure avec et sans cette règle sur les 97 chapitres** : 168 691 mots dans les deux
-cas, sortie identique au caractère près sur les 97 chapitres. Elle reste parce que la
-structure protège le cas où une ligne future porte plusieurs phrases dont une seule
-contient un crédit. Le corpus actuel ne donne aucun exemple de ce bénéfice.
-
-Upstream décide par ligne : dans le chapitre 42 de `taming-the-villainesses`, cela lui
-fait supprimer toute la ligne portant `I was wondering what to ...`, alors que notre
-décision par phrase conserve la phrase nettoyée.
-
-### 5. La décision, phrase par phrase
-
-| Ordre | Test | Notre action | Cible réelle |
-|:-:|:--|:--|:--|
-| 5a | domaine : point, mot avant, 2 ou 3 minuscules après | phrase supprimée | `frewebnovel.com` au milieu d'une phrase |
-| 5b | prose pure (test d'entrée) | phrase gardée telle quelle | récit normal et notes en prose |
-| 5c | crédit : jeton cassé, crochet touchant, mots étrangers | nettoyage, ou `None` | `fr(e)webnovel`, `* Nvlght * (Only on Nvlgt)` |
-| 5d | rien de lisible | phrase supprimée | `.`, `*` et fragments vides |
-
-**5a - domaine.** Le domaine est une cible prioritaire : une phrase qui contient un
-site est supprimée entière. Upstream peut aussi supprimer la ligne, mais sa découpe
-peut prendre du récit autour du domaine.
-
-**5b - prose (test d'entrée, pas une décision).** Le test intervient avant le
-nettoyage, pour que 5c ne touche pas une phrase qui n'a rien à nettoyer. Il n'est pas
-une règle de décision et il occupe donc sa place actuelle : après le domaine, avant
-le crédit. Le déplacer plus bas ferait passer une phrase propre dans le nettoyage mot
-par mot, qui retire les signes isolés et transforme une suite de signes entre deux
-lettres en espace. La sortie resterait identique sur le corpus, mais la garde
-disparaîtrait pour une phrase de prose contenant `*` ou `-`.
-
-Le retirer est mesuré sans effet sur les 97 chapitres. Il est gardé comme garde
-d'identité, et non comme règle de nettoyage.
-
-Une phrase de récit pure reste toujours. Une note d'auteur ou de traducteur en prose
-peut aussi rester, mais ce n'est pas une garantie à préserver : une règle qui retire
-une référence de site peut retirer la note voisine avec elle. Cette branche n'est
-pas une règle de suppression de notes.
-
-**5c - jeton cassé (première étape de 5c).** Un jeton qui porte une lettre, une
-parenthèse, un caractère unique, la fermeture, puis encore une lettre est un domaine
-découpé pour échapper aux filtres. La phrase part entière.
-
-```text
-Read latest chapters at f(r)eewebnovl Only     -> supprimé
-The source is free(w)bnov()l                   -> supprimé
-This is fr(e)ewebnovel                         -> supprimé
-runic letter '(\u{16C7}).'                     -> conservé
-He paused (briefly) and left.                  -> conservé
-```
-
-La condition exige une lettre **avant** et **après** la parenthèse, dans le même
-jeton : un caractère seul entre deux espaces, ou en fin de jeton, ne déclenche rien.
-C'est ce qui sauve la rune.
-
-La règle est évaluée **avant** le test de prose, sur la ligne de décision. Le
-placement interne au nettoyage de crédit donnait la même sortie sur le corpus, mais
-seulement parce que les lignes réelles contiennent une espace de largeur nulle qui les
-envoyait déjà dans le nettoyage. Sur un jeton cassé purement ASCII
-(`Read latest chapters at f(r)eewebnovl Only`), le placement interne laissait la ligne
-passer.
-
-**5c - crédit et parenthèse adjacente.** D'abord, `bracket_close` lit `PAIRS` mais
-refuse les ouvertures de `QUOTES`. Le groupe qui touche un jeton portant une lettre
-étrangère est retiré avant le passage mot par mot. Deux branches seulement, pas trois :
-le crochet **après** le jeton, et le crochet **avant** le jeton. Entre le jeton et le
-crochet, le code saute indifféremment blancs et signes, donc << collé >> n'est pas un
-cas distinct : c'est le même saut.
-
-```text
-* Nvlght * (Exclusive on Nvlght)    espaces et signes autour du crochet
-* Nvlght *(Exclusive on Nvlght)     collé : même branche
-* Nvlght *\t(Only on Nvlgt)          blanc quelconque : même branche
-```
-
-Sur le corpus de 216 chapitres, la branche << avant >> et les formes collées
-n'ajoutent aucun retrait mesurable : la sortie est identique au caractère près. Elles
-restent comme protection.
-
-Ensuite les signes sont retirés, les signes entre deux lettres deviennent une espace,
-et le mot qui garde une lettre étrangère part.
-
-Le corpus donne cinq retraits, quatre formes :
-
-| Entrée réelle | Notre sortie | Sortie upstream |
-|:--|:--|:--|
-| `...tweaked. * Nvlght * (Exclusive on Nvlght) For example...` | `...tweaked. (For example...` | le texte revient avec la réparation du guillemet |
-| `...entry, * Nvlgt * (Only on Nvlgt) you'll...` | parenthèse supprimée | crédit conservé |
-| `...ticking time * NvIight * (Original source) bombs...` | parenthèse supprimée | crédit conservé |
-| `...many * Nvlght * (Read the full story) people...` | parenthèse supprimée | crédit conservé |
-
-Les deux occurrences de `(Read the full story)` sont dans les chapitres 46 et 49.
-La branche avant et les formes collées sont désormais réellement couvertes : le scan
-s'arrête sur un crochet, donc `Novlght(Exclusive on ...)` est vu comme un jeton suivi
-d'un groupe, et non comme un seul bloc.
-
-```text
-He fixed it. Nvlght (Exclusive on Nvlght) Then he left.   -> groupe retiré
-He fixed it. Nvlght(Exclusive on Nvlght) Then he left.    -> groupe retiré
-He fixed it. (Only on Nvlght) Nvlght Then he left.        -> groupe retiré
-```
-
-La branche avant exige un blanc entre le crochet et le jeton. Sans lui, le jeton
-commence sur la parenthèse et le fermant trouvé appartient au jeton, pas à un groupe
-placé avant. C'est ce qui remplace l'ancien test sur les chiffres ASCII. Une note `T/N`, `E/N` ou `Edited by` peut toutefois être
-touchée si elle porte le même motif étranger adjacent : sa conservation n'est pas une
-contrainte du modèle, mais cette possibilité ne justifie pas à elle seule la règle.
-
-Il n'y a plus de récupération de prose étrangère. Un mot qui porte une lettre hors des
-trois blocs part, même s'il n'en porte qu'une. C'est ce qui retire `Nvlght` d'une
-référence de site, au prix de `Fųck` : le mot part en entier, il ne devient pas `Fck`.
-
-```text
-Some things need fixing. Nvlght (Exclusive on Nvlght) For example.
--> Some things need fixing. For example.
-
-Fųck, this hurt!                       -> this hurt!
-Café cost 5 euros.                     -> Café cost 5 euros.    é est dans Latin-1
-He said 你好 to her.             -> He said to her.        CJK hors blocs
-```
-
-La décision se prend uniquement avec les trois blocs de prose et le test
-alphanumérique : `is_foreign` est vrai pour tout caractère alphanumérique hors des
-blocs. Aucune plage supplémentaire n'est déclarée, donc aucun caractère n'est classé
-par sa ressemblance.
-
-### 6. Le recollage - `strip`
-
-Les phrases sont recollées par une espace, les lignes par `\n`, et la fin est rognée.
-Le caller de `markdown.rs` recolle ensuite les blocs par une ligne vide.
-
-### Résultat global contre upstream
-
-Sur 97 chapitres et 168 905 mots, après conversion HTML identique et application bloc par
-bloc :
-
-| Mesure | Notre version | Upstream |
-|:--|--:|--:|
-| Mots retirés | **214** | **1 514** |
-| Chapitres modifiés | **58** | **58** |
-| Caractères hors prose restants | **0** | **20** |
-| Lettres étrangères restantes | **0** | **14** |
-| Chapitres encore sales | **0** | **3** |
-
-Upstream retire sept fois plus de mots, principalement parce qu'il supprime des lignes
-entières. Nous retirons moins, mais nous retirons la cible prioritaire : les références
-de site ou de groupe au milieu du texte. Les notes d'auteur et de traducteur ne sont
-pas protégées dans l'une ou l'autre sortie.
-
-## Les listes
-
-| Liste | Contenu | Sert à |
-|:--|:--|:--|
-| `PROSE_BLOCKS` | 3 blocs | décider ce qui est du texte |
-| `PAIRS` | 11 paires | apparier et fermer une citation |
-| `QUOTES` | 10 caractères | reconnaître de la parole |
-| `SENTENCE_ENDS` | 9 caractères | couper les phrases |
-| `SPELLED_MIN_LETTERS` | 4 | seuil de l'épellation |
-
-Le module n'a plus que quatre classificateurs de caractère : `is_prose_char`, `is_sign`,
-`is_foreign` et `is_quote`. Les autres tests s'écrivent avec eux. `has_domain` en est
-l'exemple : le point, la lettre avant, les minuscules après, tout tient dans une seule
-expression au lieu de deux fonctions dédiées.
-
-`PAIRS` sert à **supprimer**, `QUOTES` seulement à **lire**. C'est pourquoi les
-guillemets ASCII sont dans `QUOTES` et pas dans `PAIRS` : ils s'écrivent seuls
-(pouces, apostrophe) et y mettre exposerait à supprimer du texte.
-
-## Mesures de référence
-
-Second corpus, 216 chapitres : 24 par roman et par source, huit premiers, huit au
-milieu, huit derniers. Cinq romans : `shadow-slave`, `chaotic-craftsman-worships-the-cube`,
-`city-of-witches`, `taming-the-villainesses` et `delve`. Delve n'existe que sur
-Novelbuddy.
-
-| Mesure | Valeur |
-|:--|--:|
-| Chapitres | 216 |
-| Mots bruts | 437 154 |
-| Mots en sortie | 436 753 |
-| Mots retirés | 401 |
-| Caractères hors prose | 0 |
-| Chapitres sales | 0 |
-| Écart avec la version publiée `6b091a6` | 11 chapitres, tous du crédit |
-
-
-
-Contre la v32 publiée, sur 127 chapitres :
-
-| Mesure | Valeur |
-|:--|--:|
-| Chapitres changés | **20** |
-| Mots perdus | **23** |
-| Mots gagnés | **28** |
-| Caractères hors prose en sortie | **0** |
-| Lettres étrangères en sortie | **0** |
-
-Les 23 mots perdus sont tous du crédit, des fragments de domaine mutilés, ou la forme
-recollée `FarsightCalm` qui devient deux mots.
-
-Les 28 gagnés sont de la prose réelle (`Farsight`, `Calm`, `erased`, `doves`,
-`daring`, `encourage`, `absolute`, `oppose`) plus **trois débris** de crédit.
-
-Chapitres 22 à 28 de `shadow-slave`, `city-of-witches` et `chaotic-craftsman` :
-**21 identiques**. Les changements sont localisés sur les chapitres qui portent un
-crédit.
-
-## Comparaison avec l'implémentation upstream
-
-L'upstream (`Aidoku-Community/sources`) fait 200 lignes et 10 fonctions. La nôtre en
-fait 599 et 31 fonctions. Ce n'est pas la même idée : upstream coupe des lignes, nous décidons
-des phrases.
-
-### Méthode
-
-| Point | Choix |
+| Block | Range |
 |:--|:--|
-| Corpus | 97 chapitres, 168 905 mots : 65 `en.chikari` et 32 `en.novelbuddy` |
-| Entrée | le texte du chapitre, les 59 chapitres arrivés en HTML étant convertis d'abord, comme le fait `markdown.rs` |
-| Application | bloc par bloc, exactement comme `markdown.rs` appelle `watermark::strip` |
-| Référence << sans watermark >> | les mêmes blocs recousus, réglage éteint |
-| Égalité de traitement | les deux implémentations reçoivent le même texte, au caractère près |
+| Basic Latin | `U+0000`–`U+007F` |
+| Latin-1 Supplement | `U+0080`–`U+00FF` |
+| Latin Extended-A/B | `U+0100`–`U+024F` |
+| General Punctuation | `U+2000`–`U+206F` |
 
-### Résultat global
+Latin Extended-A/B contains zero punctuation (0 non-letter characters). It is
+listed so the scope is explicit.
 
-| Mesure | Brut | Notre | Upstream |
-|:--|------:|------:|------:|
-| Mots | 168 905 | 168 691 | 167 391 |
-| Mots retirés | - | **214** | **1 514** |
-| Lignes | 18 187 | 18 173 | 17 895 |
-| Chapitres modifiés | - | 58 | 58 |
-| Sorties différentes | - | 49 chapitres | 49 chapitres |
-| Caractères hors prose restants | 358 | **0** | 20 |
-| Lettres étrangères restantes | 106 | **0** | 14 |
-| Chapitres encore sales | 53 | **0** | 3 |
+## `PAIRS`
 
-Upstream retire donc sept fois plus de mots, et laisse pourtant du crédit derrière
-lui. Les deux résultats ne sont pas du même ordre : il jette du texte pour retirer
-un crédit, nous retirons le crédit.
+Every pair of marks in the prose blocks whose **two marks differ** and
+**neither can stand alone** in normal text.
 
-### L'algorithme upstream, en trois étapes
+**Source.** The 20 `Ps`/`Pe`/`Pi`/`Pf` marks of the prose blocks give 12
+candidate pairs. Those containing a standalone-capable mark are excluded.
 
-| Étape | Ce qu'elle fait |
-|:--|:--|
-| 1. Blocs | découpe sur les lignes vides |
-| 2. Ligne | si la ligne n'a aucun caractère hors prose, elle est gardée telle quelle ; sinon on coupe au **dernier** point avant ce caractère, et on jette la ligne s'il n'y en a aucun |
-| 3. Réparation | pour un guillemet laissé ouvert, on cherche son fermant dans le reste et on **réinsère tout jusqu'à lui** ; pour un crochet, on ajoute simplement le fermant |
+**Standalone test.** A mark can stand alone if it appears between two letters
+(apostrophe: `don't`, `l'armée`), or in a document where its partner never
+appears.
 
-**Bénéfice** : dix fonctions, aucun seuil, aucun réglage, et sur du texte propre elle
-ne touche rien.
+**Result: 8 pairs kept, 4 excluded.** The excluded ones are the quotation
+marks: a quote opens and closes on its own.
 
-**Compromis mesurés** :
+**`PAIRS` (8 pairs):**
 
-| Défaut | Mesure |
-|:--|:--|
-| Perte de prose | **1 174 occurrences** de mots de prose qu'elle retire et que nous gardons (`the` 60 fois, `to` 24, `have` 24, `is` 23) |
-| Crédit laissé | 3 chapitres gardent des caractères hors prose, dont un crédit entier |
-| Réparation contre-productive | l'étape 3 réinsère le texte que l'étape 2 venait de couper, dès que la coupe tombe dans une réplique |
-
-### Nos six règles, bénéfice et compromis
-
-| Règle | Bénéfice mesuré | Compromis mesuré |
-|:--|:--|:--|
-| 1. Crédit épelé | retire le crédit au milieu d'une phrase **sans perdre la phrase** | les signes accolés partent avec |
-| 2. Marqueur de dialogue | garde la réplique et son guillemet | un tiret de tête devient un cadratin |
-| 3. Paires mortes | supprime les blocs de crédit entre crochets, garde les répliques citées | une paire en prose pure reste |
-| 4. Phrases | décide par phrase, pas par ligne | `Lv. 7` compte pour une phrase ; avec/sans sur le corpus : 0 différence |
-| 5. Décision | 214 mots retirés là où upstream en retire 1 514 ; les références de site du milieu partent | la note de traducteur de `city-of-witches` 25 sort tronquée |
-| 6. Recollage | un paragraphe reste un paragraphe | aucune |
-
-### Où chacun gagne
-
-| Cas | Qui gagne | Pourquoi |
-|:--|:--|:--|
-| Crédit au milieu d'une phrase, aucun point avant lui | **nous** | upstream jette la ligne entière |
-| Crédit dans une réplique citée | **nous** | la réparation d'upstream réinsère le crédit |
-| Note d'auteur en prose pure | les deux peuvent la garder ou la supprimer | elle n'est pas protégée |
-| Titre de chapitre seul dans son paragraphe | **nous** | upstream supprime les 22 titres du corpus, nous les gardons |
-| Note de traducteur | comportement variable | une note sur 15 sort tronquée chez nous, et cette troncature est acceptable |
-
-### Mesure : retirer la parenthèse qui suit un crédit
-
-Idée mesurée : après un crédit, la parenthèse accolée ne dit rien de plus, et c'est
-elle qui laissait `(Exclusive on)` en sortie avant le renforcement de 5c.
-
-| Règle testée | Portée | Résultat |
-|:--|:--|:--|
-| parenthèse après un crédit **épelé** (règle 1) | 97 chapitres | **0 occurrence** : ce crédit ne porte jamais de parenthèse ici |
-| parenthèse après un jeton **portant une lettre étrangère** (règle 5c) | 97 chapitres | **5 retraits**, 4 formes, **-14 mots**, 0 faux positif |
-
-Ce que la seconde retire, exhaustivement :
-
-| Forme | Occurrences | Chapitre |
-|:--|--:|:--|
-| `(Exclusive on Nvlght)` | 1 | taming 43 |
-| `(Only on Nvlgt)` | 1 | taming 51 |
-| `(Original source)` | 1 | taming 44 |
-| `(Read the full story)` | 2 | taming 46, 49 |
-
-Le faux positif à craindre est un texte du récit qui cite un caractère d'un autre
-script entre parenthèses. Le corpus en contient un : `the runic letter '(...)'`, où la
-parenthèse **contient** le caractère au lieu de le **suivre**. La règle ne le touche
-pas, parce qu'elle exige que le jeton étranger précède la parenthèse.
-
-Le crochet **avant** le jeton et le crochet **collé**, sans espace, sont dans la règle
-retenue. Mesurés, ils n'ajoutent aucun cas sur ce corpus : les cinq retraits sont les
-mêmes et la sortie est identique au caractère près sur les 97 chapitres. Ils sont là
-comme sûreté, pas comme gain.
-
-La règle lit `PAIRS`, mais **jamais un guillemet** : `bracket_close` refuse toute
-ouverture qui figure dans `QUOTES`, exactement comme la règle des paires mortes. Sans
-cette garde, un jeton étranger suivi d'une réplique citée aurait emporté la réplique
-entière. Le corpus n'a pas ce cas, la garde est donc gratuite ici et protège là où il
-apparaîtrait.
-
-### Mesure : la règle de forme, sans vocabulaire
-
-Objectif : retirer un crédit fait de prose pure, seul dans son paragraphe, sans liste
-de vocabulaire. Forme essayée : un bloc de quatre mots au plus, sans chiffre, sans
-ponctuation de fin de phrase, contenant un deux-points.
-
-| Variante | Blocs retirés | Crédits | Fiches de statut | Répliques | Titres de section |
-|:--|--:|--:|--:|--:|--:|
-| forme large | 49 | 21 | 10 | 4 | 14 |
-| forme étroite, sans deux-points final | 35 | 21 | 10 | 4 | 0 |
-
-Les positifs, tous réels :
-
-| Bloc | Où |
-|:--|:--|
-| `Edited by: faker` | taming 41, 42, 44, 45, 47, 49, 50, 51, et quatre chapitres novelbuddy |
-| `E/N:[Insert Giga Chad]` | city-of-witches 22, et un chapitre novelbuddy |
-
-Les négatifs, tous réels :
-
-| Bloc | Ce que c'est | Où |
-|:--|:--|:--|
-| `"Name: Nephis"` | une réplique | shadow-slave 24, et un chapitre novelbuddy |
-| `"True Name: Changing Star"` | une réplique | shadow-slave 24, et un chapitre novelbuddy |
-| `Talents: Farsight Calm Thinking` | une fiche de statut, donc du récit | taming 47, 48 |
-| `Meanwhile, the instructor continued:` | une ligne de narration | shadow-slave 23 |
-
-`"Name: Nephis"` et `Edited by: faker` ont exactement la même forme : quatre mots au
-plus, un deux-points, aucun chiffre, aucun point final. Aucune règle de forme ne les
-sépare sans lire les mots, donc sans vocabulaire. Les deux variantes jettent 14 blocs
-de récit, dix fiches et quatre répliques, pour 21 crédits, et la variante étroite jette
-en plus les titres de section. Verdict : écartée.
-
-### Exemples réels
-
-**A. Crédit épelé au milieu d'une phrase** (`taming-the-villainesses` ch. 42)
-
-| | |
-|:--|:--|
-| brut | `I was wondering what to °* N  v  l i g h t *° do if she ran away.` |
-| notre | `I was wondering what to do if she ran away.` |
-| upstream | **ligne absente du chapitre** |
-
-La ligne n'a aucun point avant le crédit : upstream la jette en entier. Nous retirons
-le crédit et gardons la phrase.
-
-**B. Crédit à lettres ressemblantes, dans une réplique** (`taming-the-villainesses` ch. 43)
-
-| | |
-|:--|:--|
-| brut | `"Of course, there are some things that need to be fixed or tweaked. * Nvlght * (Exclusive on Nvlght) For example, the name 'slave' is a bit out of date."` |
-| notre | `"Of course, there are some things that need to be fixed or tweaked. For example, the name 'slave' is a bit out of date."` |
-| upstream | **identique au brut** |
-
-Upstream coupe bien après `tweaked.`, puis son étape 3 voit le guillemet ouvert et
-réinsère tout jusqu'au guillemet fermant : le crédit revient. Nous retirons le crédit
-et sa parenthèse de site, puis gardons la phrase réelle qui suit.
-
-**C. Titre de chapitre, seul dans son paragraphe** (`city-of-witches` ch. 22)
-
-| | |
-|:--|:--|
-| brut | `U+273A U+273A Amelia Merigold (1) U+273B` |
-| notre | `Amelia Merigold (1)` |
-| upstream | **paragraphe supprimé** |
-
-Le label du chapitre est `Chapter 22: Amelia Merigold (1)` : ce paragraphe est le
-titre, pas un crédit. Upstream le supprime parce que les marques décoratives sont
-hors prose ; nous le gardons. Les 22 paragraphes de cette forme dans le corpus sont
-tous des titres, donc l'avantage supposé d'upstream sur le crédit en prose pure
-n'existe pas ici.
-
-**D. Note de traducteur** (`city-of-witches` ch. 25)
-
-| | |
-|:--|:--|
-| brut | `[T/N- ""/ Gambas, is a Spanish dish with shrimp and garlic as the main ingredients. The name means "shrimp (gambas) and garlic (ajillo)" in Spanish...` |
-| notre | `[The name means "shrimp (gambas) and garlic (ajillo)" in Spanish...` |
-| upstream | garde une autre note, entière |
-
-Notre découpage par phrases retire la première phrase de la note et garde la suite :
-la note commence au milieu. C'est le défaut le plus visible de notre approche sur ce
-corpus.
-
-### Ce que la comparaison ne dit pas
-
-Elle ne mesure pas la qualité littéraire : un mot retiré n'est pas toujours une perte
-(`the` dans un crédit ne vaut pas `the` dans une phrase). Elle ne couvre pas non plus
-les chapitres sans crédit, où les deux implémentations ne changent rien.
-
-## Limites connues
-
-| Cas | Comportement | Statut |
-|:--|:--|:--|
-| Crédit entièrement en prose (`Nvlght`, `frewebnovel.com`) | laissé | accepté, aucune règle de vocabulaire |
-| Titre de chapitre seul dans son paragraphe (`Amelia Merigold (1)`) | conservé | correct : c'est le titre, upstream le supprime |
-| Notes d'auteur et de traducteur (`Edited by: faker`, `T/N`, `E/N:`) | conservées, tronquées ou supprimées selon les autres règles | accepté : elles ne sont pas protégées |
-| Référence de site ou de groupe au milieu du texte (`(Exclusive on)`, `(Only on)`, `(Original source)`, `(Read the full story)`) | **retirée** par la règle 5c | résolu, voir la mesure plus bas |
-| Note de traducteur commençant par une phrase retirée | sort tronquée (`city-of-witches` 25) | accepté, la note n'est pas du récit |
-| Phrase portant un domaine | supprimée entière | accepté |
-| Crochets mélangés mal formés `([dead) useful]` | laissés intacts | accepté |
-
-## Décisions écartées, avec leur mesure
-
-| Idée | Mesure | Verdict |
-|:--|:--|:--|
-| Seuil d'épellation à 4 | 0 chapitre | écarté, risque de sigle |
-| Consommer jusqu'à l'alphanumérique | 3 chapitres, -3 signes | écarté, mange la ponctuation |
-| Guillemets hors de `PAIRS` | 13 chapitres, +50 / -5 | écarté, casse l'appariement |
-| Retirer les guillemets mal appariés | 20 lignes concernées | écarté, ponctuation légitime |
-| Passe intérieure explicite pour les crochets | 0 chapitre | appliqué quand même, plus juste |
-| Logique des parenthèses pour la règle 5 | 29 chapitres, **-202 mots** | écarté, jette les phrases et les fiches |
-| Parentèse courte jetée (option 2) | 46 chapitres, **-146 mots** | écarté, jette `(gambas)`, `(1)`, les incises |
-| Crédits nettoyés avant les guillemets | 0 chapitre | neutre, ordre actuel conservé |
-| Guillemets corrigés en dernier | 29 chapitres, **-86 mots** | écarté |
-| Règle de forme sur un bloc court avec deux-points | 35 à 49 blocs, dont 14 de récit | écarté, ne sépare pas `"Name: Nephis"` de `Edited by: faker` |
-| Crochet avant et crochet collé, en plus de l'après | 0 cas de plus, sortie identique | **appliqué** comme sûreté, pas comme gain |
-
-## Points ouverts
-
-- Retirer le guillemet orphelin **en fin** de ligne : la variante est écrite, elle ne
-  se déclenche sur aucun chapitre. Le `+2` du chapitre 41 de `city-of-witches` n'est
-  pas un défaut mais un fermant légitime conservé.
-- Les trois débris de crédit : seul un vocabulaire les enlèverait.
-- Version publiée : 32 / 37. Toute modification de comportement exige un bump pour
-  atteindre un appareil.
-
-## Vérifications avant de livrer
-
-```sh
-# identité des deux copies
-md5sum sources/en.chikari/src/watermark.rs sources/en.novelbuddy/src/watermark.rs
-
-# par crate
-cd sources/en.chikari && cargo +1.99.0 fmt --check
-cd sources/en.chikari && cargo +1.99.0 clippy --target wasm32-unknown-unknown -- -D warnings
-cd sources/en.chikari && cargo +1.99.0 test
 ```
+( )        U+0028 / U+0029   left/right parenthesis
+[ ]        U+005B / U+005D   left/right square bracket
+{ }        U+007B / U+007D   left/right curly bracket
+<< >>      U+00AB / U+00BB   left/right-pointing double angle quotation
+" "        U+201E / U+201D   double low-9 quotation
+" "        U+201F / U+201D   double high-reversed-9 quotation
+< >        U+2039 / U+203A   single left/right-pointing angle quotation
+[ ]        U+2045 / U+2046   left/right square bracket with quill
+```
+
+**Closer sharing.** Exactly one closer answers two openers: `"` U+201D
+closes both `"` U+201E and `"` U+201F, typographic variants of the same
+pair; every other closer has a single opener.
+
+## `SENTENCE_ENDS`
+
+Every character of the prose blocks that **can only appear at the end of a
+sentence**, and nothing else. Any character that can also appear elsewhere in
+normal prose is excluded.
+
+**Source.** The 68 `Po` marks of the prose blocks. Those with the Unicode
+`Sentence_Terminal` property are kept.
+
+**Result: 8 kept, 60 excluded.**
+
+**Kept (`Sentence_Terminal`):**
+
+```
+.    U+002E   full stop
+!    U+0021   exclamation mark
+?    U+003F   question mark
+!!   U+203C   double exclamation mark
+!?   U+203D   interrobang
+??   U+2047   double question mark
+?!   U+2048   question exclamation mark
+!?   U+2049   exclamation question mark
+```
+
+**Excluded (60):** the inverted marks (`!` U+00A1, `?` U+00BF) open a
+sentence; the leaders (`..` U+2024, `...` U+2026, `-` U+2025) extend one; the
+comma, colon and semicolon continue one; the signs (`#` `%` `&` `*` `/` `@`
+`\` `§` `¶` `-`) appear anywhere; the primes (`'` `''` `'''`) appear
+mid-sentence.
+
+**End condition.** A marker only closes a sentence when a space follows it.
+
+---
+
+## `QUOTES`
+
+The quotation pairs of the prose blocks, kept whole for dialogue: a quote
+is read as a pair, never alone. The site boundary itself does not
+pair-match: it takes the single non-blank character before the word, and
+when `is_closer_quote` counts it among the seven closing marks the
+removal starts at the word instead of the sentence start.
+
+**Source.** The same prose blocks: the ASCII pair, the typographic singles
+and doubles, and the quotation pairs PAIRS also keeps. The seven closers
+come from both groups: `"` `'` and `'` U+2019 from the pairs PAIRS
+leaves out, `"` U+201D `>>` U+00BB `>` U+203A `]` U+2046 from the pairs
+it keeps.
+
+**Result: 10 pairs.**
+
+```
+" "        U+0022 / U+0022   quotation mark (self-closing)
+' '        U+0027 / U+0027   apostrophe (self-closing)
+‘ ’        U+2018 / U+2019   left/right single quotation mark
+‚ ’        U+201A / U+2019   single low-9 / right single quotation
+“ ”        U+201C / U+201D   left/right double quotation mark
+„ ”        U+201E / U+201D   double low-9 / right double quotation
+‟ ”        U+201F / U+201D   double high-reversed-9 / right double
+« »        U+00AB / U+00BB   left/right-pointing double angle quotation
+‹ ›        U+2039 / U+203A   single left/right-pointing angle quotation
+⁅ ⁆        U+2045 / U+2046   left/right square bracket with quill
+```
+
+---
+
+## The three rules, in order
+
+**Application order:** URL > spelled credit > foreign word.
+
+```
+strip(line) = strip_foreign(strip_spelled(strip_site(line)))
+```
+
+Every line is cleaned through its body only: nested quote markers and list
+bullets are structure - detached before the rules run and reattached after
+(`- item` and `> > text` keep their markers; a line whose body is only a
+credit goes entirely).
+
+The three rules share four tools; the detail of every step (where it starts,
+what it looks for, when it stops) is in each rule below.
+
+| Tool | Role |
+|:--|:--|
+| `plain_view()` | the line without escapes or single-letter pairs; each remaining char keeps its source index |
+| `removal_span(base, start, end)` | the rule's base span widened on both sides to the pair `pair_of()` finds |
+| `source_span()` | the plain-view indices read back in the source text; the `\` goes with the mark it escapes |
+| `squash()` | closes the space the removal opened (one space, or nothing if the gap touches an edge) |
+
+### Point 0: scope
+
+**Premise.** The pass fires only on a credit's marks: a domain (`x.y`,
+rule 1), a spelled run (rule 2), or letters outside the prose blocks -
+inside the word (rule 3's three readings); marks around a word never
+fire on their own. A line that
+carries none of these is out of scope and stays: an ASCII notice
+(`stolen from novelbuddy`), a character name (`Punchnoi`), a plain
+phrase. That is the filter working, not a miss. No site or domain name
+is matched anywhere in the code.
+
+### Rule 1: site name (URL)
+
+**Premise.** A dot: `x.y`. The domain is the whole token before the dot,
+back to the space or another dot, made of alphanumeric characters, `-`,
+`\` and `/`.
+
+**Threshold.** `MIN_DOMAIN` (6) token characters including `MIN_SIDE` (3)
+letters; `MIN_SIDE` (3) characters for `y`; the first character after the dot
+must be lowercase. The length drops `Rain.exe`; the character check drops
+ellipsis prose (`I...don't...hmm`).
+
+**Steps.**
+1. **View.** `first_site` reads its own view of the line: markdown escapes dropped and
+   every `(`/`)` pair taken out, so a name the site broke up still reads whole
+   (`free(w)ebnovel(.)com` reads `freewebnovel.com`). The span it returns starts
+   at the first character of the token in the source, so the quote check later
+   still sees the dialogue before the site.
+2. **Find the site.** *Starts*: every `.` in the line, left to right.
+   *Looks for*: before the dot, `x` = the whole token back to the space or
+   previous dot, >= `MIN_DOMAIN` (6) characters with >= `MIN_SIDE` (3) letters,
+   all alphanumeric/`-`/`\`/`/` (the hyphen counts: `novel-fire` is 10); a leading `://` scheme is skipped for the token read
+   (`https://freweovel.com` reads `freweovel.com`), while the span still starts at the token start; after the
+   dot, the first letter must be lowercase, then `y` = at least `MIN_SIDE` (3)
+   alphanumeric characters - except a two-character `y` directly before a path
+   (`freweovel.co/chapter-1` is a credit, `focusboost.sh:` is a file). A quote or angle mark wrapping the name is a token boundary too, not part of the host: `Visit "frewebnovel.com"` and `See <<frewebnovel.com>>` both read the label as `frewebnovel`. In the source, a raw `(` right after the dot rejects that candidate - the pair owns those letters - and the next dot is tried, so a later host still reads (`prefix.(hello) ... frewebnovel.com` finds the site); an escaped paren passes (the obfuscation family, `novel\.\(c\)om`). *Stops*: at a space, a dot, or a wrapping quote/angle for `x`; if `x` or `y`
+   is too short or the token holds a forbidden character, the next dot is
+   tried. *Success*: the span starts at the first char of the token and ends
+   just after the last character of the site.
+3. **Base: the sentence.** *Starts*: the beginning of the site. *Looks for*:
+   leftwards, the previous sentence end (`SENTENCE_ENDS` followed by a
+   space), stepping past that sentence's closing punctuation and the gap after it;
+   rightwards, the next one. *Stops*: at a mark, or at the start/end
+   of the line. *Result*: the whole sentence, from the previous sentence end
+   (or line start) to the next (or line end), the found sentence end taking
+   the closing punctuation after it (`." ` closes exactly like `. `).
+   *Exception*: a closing quote (`QUOTES`) standing directly before the site is the
+   boundary when the quoted speech has no sentence end of its own - the base
+   starts at the site (`He said "Hi there" freweovel.com now.` keeps the
+   quote). A dual quote (`"` or `'`) counts as closing only with an odd
+   count of its own kind before it, so the opening quote of
+   `Visit 'frewebnovel.com'` opens on the site and the sentence goes with
+   it. The same boundary fires when the speech closed to the left is
+   already finished: the scan stops right after that closing quote, so the
+   dialogue stays and only the credit leaves (`He said "Hi there" Read
+   freweovel.com now.` -> `He said "Hi there"`).
+4. **Widen: the pair.** *Starts*: both ends of the span. *Looks for*: left, a
+   `PAIRS` opener; right, its matched closer, reachable by stepping through
+   non-alphanumeric characters; the walk also stops at a sentence-end mark.
+   *Stops*: at a letter, a sentence end, or the end of the line; the widest
+   pair wins and must hold at least one letter. *Result*:
+   `removal_span()` = union of the base span and the pair.
+5. **Back to source.** `source_span()`: plain-view indices read in the source
+   text; a hidden pair wrapping the first removed char leaves with it, except
+   when a sentence end sits just before the opener - then the pair past the
+   boundary belongs to the next sentence and stays whole
+   (`X f-r-e-e.(h)ello` keeps `(h)`, `f-r-e-e--(h)ello` still takes the pair);
+   a `\`
+   before a removed mark leaves with it; the `\` run before the first
+   *retained* char stays whole (`\\*italic*` keeps both backslashes). *Stops*: if the span is empty (`to <= from`), nothing is
+   removed.
+6. **Remove.** `drain` the span, then `squash()` closes the opened space.
+7. **Pair beside.** *Starts*: the resume position. *Looks for*: the next
+   non-whitespace char is a `PAIRS` opener whose pair holds a letter -> its
+   pair leaves too; a letterless pair is text and stays.
+   *Exception*: if the removal consumed a sentence end that closes (a
+   space follows it), the pair belongs to the next sentence and stays.
+8. **Loop.** Back to step 1 with the line already reduced; every occurrence
+   found is removed.
+
+**Examples.**
+```
+freewёbnoνel\.com
+  -> ""
+
+“Why not give it a shot\? I’ll keep an eye on her\.” freewebnσvel\.cøm
+  -> "“Why not give it a shot\? I’ll keep an eye on her\.”"
+
+Visit "frewebnovel.com" for more.
+  -> ""
+
+See <<frewebnovel.com>> for more.
+  -> ""
+
+Rain\.exe
+  -> (kept)               (MIN_DOMAIN: `Rain` is 4)
+
+Is this what mana looks like inside the soul\? I…don’t…\.hmm\.
+  -> (kept)               (the `…` (U+2026) token fails the whitelist)
+
+```
+
+### Rule 2: spelled credit
+
+**Premise.** A word where letters and signs alternate. Each letter stands
+alone, separated from the next by at least one sign.
+
+**Threshold.** At least `MIN_LETTERS` (3) letters and `MIN_SEPARATORS` (3)
+separators.
+
+**Steps.**
+1. **View.** `plain_view()`: the line without escapes or single-letter pairs.
+2. **Find the spelled word.** *Starts*: every letter whose previous char is
+   not alphanumeric (a letter after an apostrophe followed by a letter, as in
+   `don't`, is ignored). *Looks for*: a letter standing alone (followed by a
+   non-alphanumeric char), then a gap of signs, then another lone letter, and
+   so on, with every gap uniformly blank or uniformly signs - a gap mixing a
+   sign with a space ends the run - and one gap kind through the whole run
+   (all blank or all signs); a letter
+   glued to the next; a gap holding a pair mark (the pair belongs to the
+   text); the next gap letter not standing alone either (the gap leads into
+   a glued word: `a-b-c-dog` -> we stop before counting that gap); a gap
+   holding two literal dots (glitch typography like `L...o...s...`); a change
+   of gap width. *Threshold*: `MIN_LETTERS` (3) letters **and**
+   `MIN_SEPARATORS` (3) separators, otherwise the scan resumes at the next
+   letter; a run that reaches `MAX_SPELL_SPAN` is not a credit and the scan
+   resumes at the end of that run, never at a suffix of it. *Final guard*: a run whose letters are all identical (`I- I- I`,
+   a stutter) or all vowels (`a, e, i, o, u`, an enumeration) is not a
+   credit.
+3. **Base: the worn marks.** *Starts*: both ends of the run. *Looks for*:
+   each side, the non-whitespace marks nearest the letters (spaces are
+   stepped over, never counted); a letterless pair stops the walk there - the
+   pair and anything past it are text. *Stops*: at the first alphanumeric
+   character on each side; on the left a sentence end stops the walk
+   before it (it stays with the previous sentence), on the right the
+   sentence end and its contiguous punctuation leave with the run and
+   the walk stops there (the next sentence and its pair stay). *Rule*: one mark per turn per side, nearest
+   first; if a side has no marks, everything left on the other side leaves
+   with the run.
+4. **Widen: the pair.** *Starts*: both ends of the run. *Looks for*: left, a
+   `PAIRS` opener; right, its matched closer, reachable by stepping through
+   non-alphanumeric characters; the walk also stops at a sentence-end mark.
+   *Stops*: at a letter, a sentence end, or the end of the line; the widest
+   pair wins and must hold at least one letter. *Result*:
+   `removal_span()` = union of the worn marks and the pair.
+5. **Back to source.** `source_span()`: plain-view indices read in the source
+   text; a hidden pair wrapping the first removed char leaves with it, except
+   when a sentence end sits just before the opener - then the pair past the
+   boundary belongs to the next sentence and stays whole
+   (`X f-r-e-e.(h)ello` keeps `(h)`, `f-r-e-e--(h)ello` still takes the pair);
+   a `\`
+   before a removed mark leaves with it; the `\` run before the first
+   *retained* char stays whole (`\\*italic*` keeps both backslashes). *Stops*: if the span is empty (`to <= from`), nothing is
+   removed.
+6. **Remove.** `drain` the span, then `squash()` closes the opened space.
+7. **Pair beside.** *Starts*: the resume position. *Looks for*: the next
+   non-whitespace char is a `PAIRS` opener whose pair holds a letter -> its
+   pair leaves too; a letterless pair is text and stays.
+   *Exception*: if the removal consumed a sentence end that closes (a
+   space follows it), the pair belongs to the next sentence and stays.
+8. **Loop.** Back to step 1 with the line already reduced; every spelled word
+   found is removed.
+
+**Examples.**
+```
+ Even \{N•o•v•e•l•i•g•h•t\} Punchnoi failed to keep up with her and had to give up\.
+  -> " Even Punchnoi failed to keep up with her and had to give up\."
+
+I\- I\- I
+  -> (kept)               (stutter: every letter is the same)
+
+L\.\.\.o\.\.\.s
+  -> (kept)               (a two-dot hole: typography, not a credit)
+
+```
+
+### Rule 3: foreign word
+
+**Premise.** A word whose letters sit outside the prose blocks (`is_prose`:
+prose blocks plus any whitespace) reads as a credit **by shape**: no site
+name is listed anywhere in the code.
+
+**Threshold.** Three readings, all name-free:
+1. *Ratio* - at least half of the word's alphabetic letters sit outside
+   the prose blocks, **and** the word's own sentence holds at most two
+   English words besides it, **and** the word is not pure CJK. The two
+   guards keep prose safe: the CJK gloss and the Korean onomatopoeia
+   inside an English sentence never fire.
+2. *Spike* - at least 5 ASCII letters carrying 1 or more letters outside
+   the prose blocks, at most a quarter of the letters (the styled letters
+   planted inside an ASCII word), **and** no sentence end anywhere in the
+   word's own sentence. This is what catches the domain-less Delve
+   credits; the sentence-end condition is what keeps a styled letter in
+   prose.
+3. `MIN_FOREIGN` (3) foreign letters on their own.
+
+The spike is the only reading a 1-2 foreign letter word can match, and
+it needs no sentence end: `The chapt𝒆r ended before dawn.` keeps the
+word, a period-less credit fragment does not.
+
+**Steps.**
+1. **View.** `plain_view()`: the line without escapes or single-letter pairs.
+2. **Find the foreign word.** *Starts*: every alphanumeric char whose
+   previous char is not alphanumeric (word start). *Looks for*: the word =
+   the full alphanumeric run; counts its alphabetic letters that sit
+   **outside the prose blocks** (`is_prose`: prose blocks plus any
+   whitespace). *Threshold*: the three shape readings of *Threshold*
+   above - ratio with its two guards, spike, `MIN_FOREIGN` (3). *Stops*: at the end of the alphanumeric run;
+   otherwise the next word is tried.
+3. **Base.** *Starts*: the found word. *Looks for*: two cases - when the word has fewer than `MIN_FOREIGN` foreign letters (the weak-spike case: its own sentence goes only because the spike already proved no sentence end sits in it) or little English is left in the word's sentence (at most 3 English words outside it), the whole sentence goes (rule 1's construction: previous sentence end to next, quote guard, closed-speech barrier); with `MIN_FOREIGN` or more foreign letters **and** more English around it the word gives up its worn marks, same as rule 2 (`spelled_span()`: nearest non-whitespace marks, one per turn per side, stop at the first alphanumeric; empty side -> everything left on the other side leaves). *Stops*: the sentence end or the first alphanumeric (marks case).
+4. **Widen: the pair.** *Starts*: both ends of the word. *Looks for*: left,
+   a `PAIRS` opener; right, its matched closer, reachable by stepping
+   through non-alphanumeric characters; the walk also stops at a
+   sentence-end mark. *Stops*: at a letter, a sentence end, or the end of
+   the line; the widest pair wins and must hold at least one letter.
+   *Result*: `removal_span()` = union of the worn marks and the pair.
+5. **Back to source.** `source_span()`: plain-view indices read in the source
+   text; a hidden pair wrapping the first removed char leaves with it, except
+   when a sentence end sits just before the opener - then the pair past the
+   boundary belongs to the next sentence and stays whole
+   (`X f-r-e-e.(h)ello` keeps `(h)`, `f-r-e-e--(h)ello` still takes the pair);
+   a `\`
+   before a removed mark leaves with it; the `\` run before the first
+   *retained* char stays whole (`\\*italic*` keeps both backslashes). *Stops*: if the span is empty (`to <= from`), nothing is
+   removed.
+6. **Remove.** `drain` the span, then `squash()` closes the opened space.
+7. **Pair beside.** *Starts*: the resume position. *Looks for*: the next
+   non-whitespace char is a `PAIRS` opener whose pair holds a letter -> its
+   pair leaves too; a letterless pair is text and stays.
+   *Exception*: if the removal consumed a sentence end that closes (a
+   space follows it), the pair belongs to the next sentence and stays.
+8. **Loop.** Back to step 1 with the line already reduced; every foreign word
+   found is removed.
+
+**Examples.**
+```
+Yeah\, ✪ Nоvеlіgһt ✪ \(Official version\) there was no other way to describe it\.
+  -> "Yeah there was no other way to describe it\."
+
+The sourc𝗲 of this content is fre\(e\)webnovel
+  -> ""
+
+The source of this c𝓸ntent is fr\(e\)𝒆webnovel
+  -> ""
+
+Read latest chapters at f\(r\)eewebnov𝒆l Only
+  -> ""
+
+요승\(妖僧\)
+  -> (kept)               (gloss: each word holds only 2 foreign letters)
+
+```
+
+---
+
+## Standardisation
+
+| Element | Rule 1 (URL) | Rule 2 (spelled) | Rule 3 (foreign) |
+|:--|:--|:--|:--|
+| Threshold | `MIN_SIDE` + `MIN_DOMAIN` | `MIN_LETTERS` + `MIN_SEPARATORS` | shape: ratio / spike / `MIN_FOREIGN` |
+| Base span | whole sentence | marks + letters | sentence (weak spike, or little English around) / marks + letters |
+| Pair widening | `removal_span()` | `removal_span()` | `removal_span()` |
+| Pair reading | `pair_of()` | `pair_of()` | `pair_of()` |
+| Unescaped view | `plain_view()` | `plain_view()` | `plain_view()` |
+| Index mapping | `source_span()` | `source_span()` | `source_span()` |
+| Space join | `squash()` | `squash()` | `squash()` |
+| Pair after removal | yes, if it holds a letter, not past a sentence end | yes, if it holds a letter, not past a sentence end | yes, if it holds a letter, not past a sentence end |
+
+The three rules share the same reading and removal primitives. The only
+difference is the premise (what to find) and the base span (what to remove
+first). The pair is no longer a branch that replaces the span: it widens it,
+in all three rules.
