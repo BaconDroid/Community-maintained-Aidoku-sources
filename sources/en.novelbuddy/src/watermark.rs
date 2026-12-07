@@ -1,9 +1,7 @@
 use aidoku::alloc::{String, Vec};
 
-// Every pair of the prose blocks: Basic Latin, Latin-1 Supplement and General
-// Punctuation. Each entry has two different marks, so no mark is read on one
-// side alone; the low and high-reversed quotation marks share the closer of the
-// plain pair they are typographic variants of.
+// Every pair of the prose blocks (Basic Latin, Latin-1 Supplement, General
+// Punctuation): two different marks each - no mark read on one side alone.
 const PAIRS: &[(char, char)] = &[
 	('(', ')'),
 	('[', ']'),
@@ -15,11 +13,9 @@ const PAIRS: &[(char, char)] = &[
 	('\u{2045}', '\u{2046}'),
 ];
 
-// The marks of the three prose blocks that end a sentence. Every other
-// punctuation mark of those blocks can stand inside normal prose, so it does
-// not end one: the inverted marks open a sentence, the leaders, the primes and
-// the bullets never close one, and the comma, the colon and the semicolon
-// continue one.
+// The prose-block marks that end a sentence. The rest stand inside prose:
+// inverted marks open one, leaders, primes and bullets never close one,
+// `, : ;` continue one.
 const SENTENCE_ENDS: &[char] = &[
 	'.', '!', '?', '\u{203C}', '\u{203D}', '\u{2047}', '\u{2048}', '\u{2049}',
 ];
@@ -32,8 +28,7 @@ const MIN_DOMAIN: usize = 6;
 
 const MIN_FOREIGN: usize = 3;
 // A spelled run past this many characters is not a spelling: without the
-// bound, a line of `a a a ...` rescans itself at every letter (200 KB took
-// 79 s of release time before this cap).
+// bound a line of `a a a ...` rescans per letter (200 KB took 79 s before).
 const MAX_SPELL_SPAN: usize = 512;
 
 fn pair_close(open: char) -> Option<char> {
@@ -56,13 +51,26 @@ fn is_sentence_end(ch: char) -> bool {
 	SENTENCE_ENDS.contains(&ch)
 }
 
+// The quotation pairs of the prose blocks, kept whole for dialogue: a quote
+// is read as a pair, never alone. The boundary does not pair-match - it
+// checks the one character before the word against the seven closers here.
+const QUOTES: &[(char, char)] = &[
+	('"', '"'),
+	('\'', '\''),
+	('\u{2018}', '\u{2019}'),
+	('\u{201A}', '\u{2019}'),
+	('\u{201C}', '\u{201D}'),
+	('\u{201E}', '\u{201D}'),
+	('\u{201F}', '\u{201D}'),
+	('\u{00AB}', '\u{00BB}'),
+	('\u{2039}', '\u{203A}'),
+	('\u{2045}', '\u{2046}'),
+];
+
 // A quote that closes speech: a credit glued after one belongs to the tail,
 // not to the quoted sentence.
 fn is_closer_quote(ch: char) -> bool {
-	matches!(
-		ch,
-		'"' | '\'' | '\u{2019}' | '\u{201D}' | '\u{00BB}' | '\u{203A}' | '\u{2046}'
-	)
+	QUOTES.iter().any(|(_, close)| *close == ch)
 }
 
 // A sentence end closes a sentence when a space follows it, so a dot inside a
@@ -71,9 +79,8 @@ fn closes_sentence(text: &[char], at: usize) -> bool {
 	if !is_sentence_end(text[at]) {
 		return false;
 	}
-	// Closing punctuation belongs to the sentence it ends: `Go." ` and
-	// `Wait.>> ` both close, so the dialogue before them survives a credit
-	// sentence that follows on the same line.
+	// Closing punctuation belongs to the sentence it ends: `Go." ` closes,
+	// so dialogue before it survives a credit sentence on the same line.
 	let mut next = at + 1;
 	while text
 		.get(next)
@@ -117,11 +124,11 @@ fn scan_open(text: &[char], close_at: usize) -> Option<usize> {
 	None
 }
 
-// A pair holding no letter is text and stays: an empty group is not a
-// watermark.
-fn pair_of(text: &[char], start: usize, end: usize) -> Option<(usize, usize)> {
-	let mut found: Vec<(usize, usize)> = Vec::new();
+// Every pair the text closes, innermost pairs last, found by one stack walk:
+// the mark on top of the stack takes the next mark that closes it.
+fn scan_pairs(text: &[char]) -> Vec<(usize, usize)> {
 	let mut stack: Vec<usize> = Vec::new();
+	let mut found: Vec<(usize, usize)> = Vec::new();
 	for (at, ch) in text.iter().enumerate() {
 		if pair_close(*ch).is_some() {
 			stack.push(at);
@@ -132,15 +139,21 @@ fn pair_of(text: &[char], start: usize, end: usize) -> Option<(usize, usize)> {
 			continue;
 		}
 		stack.pop();
-		if open < start && at >= end {
-			found.push((open, at));
-		}
+		found.push((open, at));
 	}
-	// Walk left from the run's start through every non-alphanumeric
-	// character: the marks the run wore. A pair mark met on the way opens
-	// the pair that sits beside the run; an alphanumeric character, which
-	// the run did not wear, ends the walk, and so does a sentence end: a
-	// pair past it belongs to the next sentence.
+	found
+}
+
+// A pair holding no letter is text and stays: an empty group is not a
+// watermark.
+fn pair_of(text: &[char], start: usize, end: usize) -> Option<(usize, usize)> {
+	let mut found: Vec<(usize, usize)> = scan_pairs(text)
+		.into_iter()
+		.filter(|(open, close)| *open < start && *close >= end)
+		.collect();
+	// Walk left through the marks the run wore: a pair mark found on the
+	// way opens the pair beside the run; a letter, a sentence end or a
+	// letterless pair (text, never the run's) ends the walk.
 	let mut before = start;
 	while before > 0 {
 		let ch = text[before - 1];
@@ -151,6 +164,9 @@ fn pair_of(text: &[char], start: usize, end: usize) -> Option<(usize, usize)> {
 		if pair_open(ch).is_some()
 			&& let Some(open) = scan_open(text, before)
 		{
+			if !text[open + 1..before].iter().any(|ch| ch.is_alphabetic()) {
+				break;
+			}
 			found.push((open, before));
 		}
 	}
@@ -164,6 +180,9 @@ fn pair_of(text: &[char], start: usize, end: usize) -> Option<(usize, usize)> {
 		if pair_close(ch).is_some()
 			&& let Some(close) = scan_close(text, after)
 		{
+			if !text[after + 1..close].iter().any(|ch| ch.is_alphabetic()) {
+				break;
+			}
 			found.push((after, close));
 		}
 		after += 1;
@@ -182,10 +201,9 @@ fn carried(text: &[char], start: usize, end: usize) -> (usize, usize) {
 		left -= 1;
 	}
 	let mut right = end;
-	// A sentence end the run wears itself is taken with it - and so is the
-	// rest of that punctuation cluster and its debris (`f-r-e-e.!+ here`
-	// leaves nothing behind); what lies past belongs to the next sentence
-	// (`f-r-e-e. (Next)` keeps `(Next)`, an opener stops the debris).
+	// A sentence end the run wears goes with its cluster and debris
+	// (`f-r-e-e.!+ here` leaves nothing); past it is the next sentence
+	// (`f-r-e-e.( Next)` keeps `( Next)` - an opener stops the debris).
 	while right < text.len() && is_mark(text[right]) {
 		let ends = is_sentence_end(text[right]);
 		right += 1;
@@ -196,7 +214,7 @@ fn carried(text: &[char], start: usize, end: usize) -> (usize, usize) {
 			while right < text.len()
 				&& is_mark(text[right])
 				&& !text[right].is_whitespace()
-				&& pair_open(text[right]).is_none()
+				&& pair_close(text[right]).is_none()
 			{
 				right += 1;
 			}
@@ -224,18 +242,13 @@ fn squash(text: &mut Vec<char>, at: usize) -> usize {
 	left
 }
 
-// Equal removals: one non alphanumeric per turn and per side, the ones nearest
-// the letters first, spaces stepped over and never counted, so a mark with no
-// counterpart on the other side belongs to the text.
+// Equal removals: one mark per turn and side, nearest the letters first,
+// spaces never counted - a mark with no counterpart on the other side stays.
 fn spelled_span(text: &[char], start: usize, end: usize) -> (usize, usize) {
 	let (left, right) = carried(text, start, end);
-	// If one side had marks and the other didn't, take the marks on the side
-	// that had them - but a letterless pair is text the run merely touched
-	// (`f-r-e-e (99) here` keeps the `(99)`), while a pair holding a letter
-	// is worn decoration and goes with the run (`f-r-e-e--(h)ello`).
-	// A letterless pair is text whichever side the walk meets first: the
-	// opener's letters and the closer's letters decide alike (`X (99)
-	// f-r-e-e` keeps `(99)` just like the mirrored run does).
+	// A letterless pair is text whichever side the walk meets it first
+	// (`f-r-e-e (99) here` keeps `(99)`, `X (99) f-r-e-e` alike); a pair
+	// holding a letter is worn decoration (`f-r-e-e--(h)ello`).
 	let wears = |at: usize| {
 		let inside = if pair_close(text[at]).is_some() {
 			scan_close(text, at).map(|close| (at + 1, close))
@@ -248,8 +261,7 @@ fn spelled_span(text: &[char], start: usize, end: usize) -> (usize, usize) {
 		}
 	};
 	// A letterless pair blocks the wear: the marks past it were never the
-	// run's to take (`f-r-e-e ()! here` keeps the `()!`, whichever side
-	// the walk meets the pair from).
+	// run's to take (`f-r-e-e ()! here` keeps `()!`).
 	let mut left_marks: Vec<usize> = Vec::new();
 	for at in (left..start).rev() {
 		if text[at].is_whitespace() {
@@ -300,9 +312,8 @@ fn spelled_span(text: &[char], start: usize, end: usize) -> (usize, usize) {
 	(from, to)
 }
 
-// A spelled run past MAX_SPELL_SPAN is not a spelling, but it is still one
-// run: the finder must skip to its end rather than match a suffix of it
-// (a 257-letter line otherwise removes everything but the first letter).
+// Over-long run: not a spelling, but one run the finder must skip to its
+// end rather than match a suffix of (or a 257-letter line loses its tail).
 enum Spell {
 	Hit((usize, usize)),
 	Over(usize),
@@ -413,9 +424,8 @@ fn spelled_word(text: &[char], at: usize) -> Spell {
 	}
 }
 
-// The span a removal gives up, in one piece: the span its own rule drew -
-// the marks a run wore, or a site's sentence - widened to the pair its
-// ends reach, so the pair and the span leave together.
+// The span a removal gives up whole: the rule's own span widened to the
+// pair its ends reach, so the pair and the span leave together.
 fn removal_span(text: &[char], start: usize, end: usize, base: (usize, usize)) -> (usize, usize) {
 	match pair_of(text, start, end) {
 		Some((open, close)) => (base.0.min(open), base.1.max(close + 1)),
@@ -426,24 +436,13 @@ fn removal_span(text: &[char], start: usize, end: usize, base: (usize, usize)) -
 // The pairs that hold exactly one letter: those two marks are read as if they
 // were not there, so a word the site broke up is the word again.
 fn narrow_pairs(text: &[char]) -> Vec<(usize, usize)> {
-	let mut stack: Vec<usize> = Vec::new();
-	let mut found: Vec<(usize, usize)> = Vec::new();
-	for (at, ch) in text.iter().enumerate() {
-		if pair_close(*ch).is_some() {
-			stack.push(at);
-			continue;
-		}
-		let Some(&open) = stack.last() else { continue };
-		if pair_close(text[open]) != Some(*ch) {
-			continue;
-		}
-		stack.pop();
-		let inside = &text[open + 1..at];
-		if inside.len() == 1 && inside[0].is_alphabetic() {
-			found.push((open, at));
-		}
-	}
-	found
+	scan_pairs(text)
+		.into_iter()
+		.filter(|(open, close)| {
+			let inside = &text[open + 1..*close];
+			inside.len() == 1 && inside[0].is_alphabetic()
+		})
+		.collect()
 }
 
 // The text with a pair mark that markdown escaped and the marks of
@@ -477,9 +476,8 @@ fn plain_view(text: &[char]) -> (Vec<char>, Vec<usize>) {
 	(plain, map)
 }
 
-// The range a removal took in the plain view, read back in the text it came
-// from: a pair the view skipped goes with the characters around it, and so
-// does the backslash markdown put before a mark the rules read.
+// The plain-view range read back in the text: a pair the view skipped goes
+// with the characters around it, so does the backslash before a mark.
 fn source_span(text: &[char], map: &[usize], from: usize, to: usize) -> (usize, usize) {
 	let mut start = map.get(from).copied().unwrap_or(text.len());
 	// A hidden pair mark wraps the first removed character: the view skipped
@@ -497,9 +495,8 @@ fn source_span(text: &[char], map: &[usize], from: usize, to: usize) -> (usize, 
 		start -= 1;
 	}
 	let mut end = if to < map.len() { map[to] } else { text.len() };
-	// The backslash run that escapes the first retained character stays
-	// with it: one step would keep a doubled backslash half-escaped
-	// (`\\*italic*` turning into the literal `\*`).
+	// The backslash run escaping the first retained character stays with it
+	// (`\\*italic*` must not turn into the literal `\*`).
 	while end > 0 && text[end - 1] == '\\' && text.get(end).is_some_and(|ch| !ch.is_alphanumeric())
 	{
 		end -= 1;
@@ -534,10 +531,8 @@ fn foreign_word(text: &[char], at: usize) -> Option<(usize, usize)> {
 		.iter()
 		.filter(|ch| ch.is_alphabetic() && !is_prose(**ch))
 		.count();
-	// A brand matches the whole token, position by position: an ASCII
-	// letter must equal the brand's (case aside), a styled letter may stand
-	// in a brand position, and anything else - a digit, a short fragment -
-	// fails (`freewebnovel123` and `ew` are not brands).
+	// A brand matches the whole token: ASCII letters equal (case aside),
+	// styled letters stand in - digits and fragments fail (`freewebnovel123`).
 	let matches = |brand: &str| {
 		let mut want = brand.chars();
 		word.iter().all(|ch| {
@@ -572,10 +567,9 @@ fn is_prose(ch: char) -> bool {
 		|| (0x2000..=0x206F).contains(&c)
 }
 
-// One removal loop for the three rules: `find` returns the occurrence in the
-// plain view, `base` draws the span it gives up, and the shared tail - map
-// back to the source, drain, squash, take a pair beside the removal point
-// unless a sentence end went with it - runs the same for every rule.
+// One removal loop for the three rules: `find` locates in the plain view,
+// `base` draws the span; the tail maps back, drains, squashes and takes
+// an adjacent pair unless a sentence end went with it.
 fn strip_with(
 	line: &str,
 	find: impl Fn(&[char]) -> Option<(usize, usize)>,
@@ -592,12 +586,9 @@ fn strip_with(
 		if to <= from {
 			break;
 		}
-		// Only a *real* sentence end in the range puts the next sentence
-		// past it: the dots inside a spelled credit (`N.o.v.e.l`) are the
-		// spelling itself, not a boundary, so a pair beside the removal
-		// still leaves. `closes_sentence` is read against the full text so
-		// a period ending the range is seen even when its whitespace sits
-		// just outside the removal.
+		// Only a *real* sentence end in the range puts the next sentence past
+		// it: spelling dots (`N.o.v.e.l`) are the spelling, not a boundary.
+		// `closes_sentence` reads the full text - its whitespace may sit out.
 		let consumed_end = text[from..to]
 			.iter()
 			.enumerate()
@@ -607,9 +598,8 @@ fn strip_with(
 		if consumed_end {
 			continue;
 		}
-		// A pair beside the removal point goes with it: the word wore marks
-		// between it and the pair, so the pair was not "beside" until now.
-		// A pair holding no letter is text (`(99)`) and stays.
+		// A pair beside the removal now goes with it - the word wore the marks
+		// between; a pair holding no letter is text (`(99)`) and stays.
 		let Some(open) = (resume..text.len()).find(|&at| !text[at].is_whitespace()) else {
 			continue;
 		};
@@ -629,11 +619,9 @@ fn strip_foreign(line: &str) -> String {
 		line,
 		|plain| (0..plain.len()).find_map(|at| foreign_word(plain, at)),
 		|plain, start, end| {
-			// A word below MIN_FOREIGN foreign letters only names a site, so
-			// the whole sentence is the credit (`The source of this content
-			// is freewebnovel` leaves nothing). A word that reaches
-			// MIN_FOREIGN gives up its worn marks, and the prose beside it
-			// stays.
+			// Below MIN_FOREIGN the word only names a site: the whole sentence
+			// is the credit (`...content is freewebnovel` leaves nothing);
+			// at MIN_FOREIGN the word gives up its worn marks only.
 			let foreign = plain[start..end]
 				.iter()
 				.filter(|ch| ch.is_alphabetic() && !is_prose(**ch))
@@ -667,11 +655,9 @@ fn strip_spelled(line: &str) -> String {
 	)
 }
 
-// An uppercase letter after the dot begins a sentence, it does not extend a
-// name into an address. The label is read through the pairs the plain view
-// took out, so a name the site broke up still names its address.
-// The address is read with every parenthesis left out, so a name the site broke
-// up with a pair still names it: `free(w)ebnovel(.)com` is `freewebnovel.com`.
+// A dot after an uppercase letter starts a sentence, not an address; the
+// label is read through the pairs the plain view took out, and with the
+// parentheses left out - `free(w)ebnovel(.)com` names `freewebnovel.com`.
 pub fn first_site(text: &[char]) -> Option<(usize, usize)> {
 	let kept: Vec<usize> = (0..text.len())
 		.filter(|at| {
@@ -702,14 +688,12 @@ fn dot_site(view: &[char], dot: usize) -> Option<(usize, usize)> {
 		}
 		start -= 1;
 	}
-	// The domain is the whole token left of the dot, not just its last word
-	// of letters: that keeps `novel-fire.net` and the `૦`-split freewebnovel
-	// variants the corpus carries, while `Rain.exe` falls below MIN_DOMAIN
-	// and ellipsis prose (`I...don't...hmm`) fails the character check.
+	// The domain is the whole token left of the dot: `novel-fire.net` and
+	// corpus splits stay, `Rain.exe` falls below MIN_DOMAIN, ellipsis prose
+	// (`I...don't...hmm`) fails the character check.
 	let mut domain = &view[start..dot];
-	// `https://freweovel.com/chapter-1` names `freweovel`, and a slash can
-	// label a path before the dot (`docs/index.html`); the token keeps its
-	// start for the quote-tail check in `strip_site`.
+	// A slash may label a path before the dot (`docs/index.html`); the token
+	// keeps its start for the quote-tail check in `strip_site`.
 	if let Some(offset) = domain
 		.windows(3)
 		.position(|window| window == [':', '/', '/'])
@@ -773,15 +757,14 @@ fn sentence_span(text: &[char], at: usize) -> (usize, usize) {
 	let mut end = (at..text.len())
 		.find(|candidate| closes_sentence(text, *candidate))
 		.unwrap_or(text.len() - 1);
-	// Closing punctuation after the sentence end belongs to it: the quote
-	// around a credit sentence goes with it (`"...now." The gate` keeps no
-	// orphan), while an opener still starts the next group (`(Next)`).
+	// Closing punctuation after the sentence end belongs to it (`"...now."
+	// The gate` leaves no orphan); an opener still starts `(Next)`.
 	while end + 1 < text.len() {
 		let next = text[end + 1];
 		if next.is_alphanumeric()
 			|| next.is_whitespace()
 			|| is_sentence_end(next)
-			|| pair_open(next).is_some()
+			|| pair_close(next).is_some()
 		{
 			break;
 		}
@@ -790,10 +773,9 @@ fn sentence_span(text: &[char], at: usize) -> (usize, usize) {
 	(start, end)
 }
 
-// The base a site word gives up: the whole sentence, unless the removal would
-// fall inside a quote - then the speech keeps its own sentence and the tail
-// after it starts at the word (`"Go." Read cred.com now.` keeps the quote).
-// The `+ 1` steps past the sentence-end mark the span ends on.
+// The base a site word gives up: the whole sentence, unless the removal
+// would fall inside a quote - then the speech keeps its own and the tail
+// starts at the word (`"Go." Read cred.com now.` keeps the quote).
 fn sentence_base(plain: &[char], start: usize) -> (usize, usize) {
 	let (from, to) = sentence_span(plain, start);
 	let before = plain[..start]
@@ -818,10 +800,9 @@ pub fn strip(block: &str) -> String {
 	let lines: Vec<&str> = block.lines().collect();
 	let mut kept: Vec<String> = Vec::new();
 	for (at, line) in lines.iter().enumerate() {
-		// The line prefix is structure, not prose: nested quote marks and a
-		// list bullet are detached before the body is cleaned and reattached
-		// after, so the rules cannot eat a marker beside the credit
-		// (`> > Read cred.com now.` keeps both `>`).
+		// The line prefix is structure, not prose: quote marks and a list
+		// bullet detach before the clean and reattach after, so a marker
+		// beside the credit survives (`> > Read cred.com now.` keeps both).
 		let bytes = line.as_bytes();
 		let mut split = 0usize;
 		loop {
@@ -871,8 +852,8 @@ pub fn strip(block: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-	use super::{PAIRS, SENTENCE_ENDS, pair_close, strip};
-	use aidoku::alloc::String;
+	use super::{PAIRS, QUOTES, SENTENCE_ENDS, is_closer_quote, pair_close, strip};
+	use aidoku::alloc::{String, Vec};
 	use aidoku_test::aidoku_test;
 
 	#[aidoku_test]
@@ -974,9 +955,13 @@ mod tests {
 	}
 
 	#[aidoku_test]
-	fn a_gap_that_runs_into_a_word_is_not_a_spelling() {
+	fn a_gap_is_not_a_spelling() {
 		assert_eq!(strip("a-b-c-dog"), "a-b-c-dog");
 		assert_eq!(strip("a-b-c-d"), "");
+		assert_eq!(
+			strip("We chose a - b - c next."),
+			"We chose a - b - c next."
+		);
 	}
 
 	#[aidoku_test]
@@ -1055,11 +1040,6 @@ mod tests {
 	}
 
 	#[aidoku_test]
-	fn a_removal_never_splits_a_pair() {
-		assert_eq!(strip("f-r-e-e--(h)ello"), "ello");
-	}
-
-	#[aidoku_test]
 	fn a_domain_token_may_label_a_path() {
 		assert_eq!(strip("See docs/index.html for it."), "");
 		assert_eq!(
@@ -1089,6 +1069,9 @@ mod tests {
 	#[aidoku_test]
 	fn a_letterless_pair_beside_a_credit_stays() {
 		assert_eq!(strip("X /f-r-e-e/ (99) remained."), "X (99) remained.");
+		assert_eq!(strip("X (99) f-r-e-e here"), "X (99) here");
+		assert_eq!(strip("X f-r-e-e () (note) here"), "X () (note) here");
+		assert_eq!(strip("(note) () f-r-e-e here"), "(note) () here");
 	}
 
 	#[aidoku_test]
@@ -1124,24 +1107,7 @@ mod tests {
 	fn a_run_consumes_the_whole_punctuation_cluster() {
 		assert_eq!(strip("X f-r-e-e... here"), "X here");
 		assert_eq!(strip("X f-r-e-e!? here"), "X here");
-	}
-
-	#[aidoku_test]
-	fn debris_after_the_cluster_leaves_with_it() {
 		assert_eq!(strip("X f-r-e-e.!+ here"), "X here");
-	}
-
-	#[aidoku_test]
-	fn mixed_gap_runs_are_prose() {
-		assert_eq!(
-			strip("We chose a - b - c next."),
-			"We chose a - b - c next."
-		);
-	}
-
-	#[aidoku_test]
-	fn a_letterless_pair_stays_on_the_left_too() {
-		assert_eq!(strip("X (99) f-r-e-e here"), "X (99) here");
 	}
 
 	#[aidoku_test]
@@ -1186,6 +1152,11 @@ mod tests {
 			strip("He said \"Go.\" Read frewebnovel.com now."),
 			"He said \"Go.\""
 		);
+		assert_eq!(strip("Read frewebnovel.com.( Next) here"), "( Next) here");
+		assert_eq!(
+			strip("Read frewebnovel.com.\u{201D} Then she left."),
+			"Then she left."
+		);
 		assert_eq!(strip("- f--r-e Story continues."), "- Story continues.");
 		assert_eq!(
 			strip("> > Read freweovel.com now. The gate opened."),
@@ -1197,6 +1168,7 @@ mod tests {
 	fn a_source_span_repair_keeps_letterless_and_next_sentence_pairs() {
 		assert_eq!(strip("f-r-e-e (99) here"), "(99) here");
 		assert_eq!(strip("X f-r-e-e. (Next) here"), "X (Next) here");
+		assert_eq!(strip("X f-r-e-e.( Next) here"), "X ( Next) here");
 		assert_eq!(strip("f-r-e-e--(h)ello"), "ello");
 	}
 
@@ -1326,5 +1298,32 @@ mod tests {
 				u32::from(mark)
 			);
 		}
+	}
+
+	#[aidoku_test]
+	fn every_quote_pair_is_read_on_the_closing_side() {
+		for (open, close) in QUOTES {
+			assert!(
+				is_closer_quote(*close),
+				"U+{:04X} closes a quote",
+				u32::from(*close)
+			);
+			if open != close {
+				assert!(
+					!is_closer_quote(*open),
+					"U+{:04X} only opens a quote",
+					u32::from(*open)
+				);
+			}
+		}
+		let mut closers: Vec<char> = QUOTES.iter().map(|(_, close)| *close).collect();
+		closers.sort_unstable();
+		closers.dedup();
+		assert_eq!(closers.len(), 7, "the boundary reads seven closing marks");
+		assert_eq!(
+			QUOTES.len(),
+			10,
+			"the prose blocks carry ten quotation pairs"
+		);
 	}
 }

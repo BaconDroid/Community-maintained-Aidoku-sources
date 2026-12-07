@@ -8,6 +8,8 @@ mirror); this file is a snapshot of that text and should only move when the
 rules themselves move. Volatile status (test counts, FP/FN tallies, review
 history) lives there, not here.
 
+---
+
 The watermark detector for `en.chikari` and `en.novelbuddy`, watermark-only: both
 `watermark.rs` copies stay byte-identical, and every rule is stated in this body,
 the French mirror of issue #63.
@@ -43,7 +45,7 @@ const MAX_SPELL_SPAN: usize = 512; // rule 2: run ceiling
 Latin Extended-A/B contains zero punctuation (0 non-letter characters). It is
 listed so the scope is explicit.
 
-## PAIRS
+## `PAIRS`
 
 Every pair of marks in the prose blocks whose **two marks differ** and
 **neither can stand alone** in normal text.
@@ -75,7 +77,7 @@ marks: a quote opens and closes on its own.
 closes both `"` U+201E and `"` U+201F, typographic variants of the same
 pair; every other closer has a single opener.
 
-## SENTENCE_ENDS
+## `SENTENCE_ENDS`
 
 Every character of the prose blocks that **can only appear at the end of a
 sentence**, and nothing else. Any character that can also appear elsewhere in
@@ -106,6 +108,37 @@ comma, colon and semicolon continue one; the signs (`#` `%` `&` `*` `/` `@`
 mid-sentence.
 
 **End condition.** A marker only closes a sentence when a space follows it.
+
+---
+
+## `QUOTES`
+
+The quotation pairs of the prose blocks, kept whole for dialogue: a quote
+is read as a pair, never alone. The site boundary itself does not
+pair-match: it takes the single non-blank character before the word, and
+when `is_closer_quote` counts it among the seven closing marks the
+removal starts at the word instead of the sentence start.
+
+**Source.** The same prose blocks: the ASCII pair, the typographic singles
+and doubles, and the quotation pairs PAIRS also keeps. The seven closers
+come from both groups: `"` `'` and `'` U+2019 from the pairs PAIRS
+leaves out, `"` U+201D `>>` U+00BB `>` U+203A `]` U+2046 from the pairs
+it keeps.
+
+**Result: 10 pairs.**
+
+```
+" "        U+0022 / U+0022   quotation mark (self-closing)
+' '        U+0027 / U+0027   apostrophe (self-closing)
+‘ ’        U+2018 / U+2019   left/right single quotation mark
+‚ ’        U+201A / U+2019   single low-9 / right single quotation
+“ ”        U+201C / U+201D   left/right double quotation mark
+„ ”        U+201E / U+201D   double low-9 / right double quotation
+‟ ”        U+201F / U+201D   double high-reversed-9 / right double
+« »        U+00AB / U+00BB   left/right-pointing double angle quotation
+‹ ›        U+2039 / U+203A   single left/right-pointing angle quotation
+⁅ ⁆        U+2045 / U+2046   left/right square bracket with quill
+```
 
 ---
 
@@ -167,7 +200,7 @@ ellipsis prose (`I...don't...hmm`).
    of the line. *Result*: the whole sentence, from the previous sentence end
    (or line start) to the next (or line end), the found sentence end taking
    the closing punctuation after it (`." ` closes exactly like `. `).
-   *Exception*: a closing quote standing directly before the site is the
+   *Exception*: a closing quote (`QUOTES`) standing directly before the site is the
    boundary when the quoted speech has no sentence end of its own - the base
    starts at the site (`He said "Hi there" freweovel.com now.` keeps the
    quote).
