@@ -43,6 +43,12 @@ fn is_pair_mark(ch: char) -> bool {
 	pair_open(ch).is_some() || pair_close(ch).is_some()
 }
 
+// A pair holding a letter is worn decoration; a letterless pair is text.
+// Every walk that reads a pair interior asks this one question.
+fn holds_letter(span: &[char]) -> bool {
+	span.iter().any(|ch| ch.is_alphabetic())
+}
+
 fn is_mark(ch: char) -> bool {
 	!ch.is_alphanumeric()
 }
@@ -164,7 +170,7 @@ fn pair_of(text: &[char], start: usize, end: usize) -> Option<(usize, usize)> {
 		if pair_open(ch).is_some()
 			&& let Some(open) = scan_open(text, before)
 		{
-			if !text[open + 1..before].iter().any(|ch| ch.is_alphabetic()) {
+			if !holds_letter(&text[open + 1..before]) {
 				break;
 			}
 			found.push((open, before));
@@ -180,7 +186,7 @@ fn pair_of(text: &[char], start: usize, end: usize) -> Option<(usize, usize)> {
 		if pair_close(ch).is_some()
 			&& let Some(close) = scan_close(text, after)
 		{
-			if !text[after + 1..close].iter().any(|ch| ch.is_alphabetic()) {
+			if !holds_letter(&text[after + 1..close]) {
 				break;
 			}
 			found.push((after, close));
@@ -189,7 +195,7 @@ fn pair_of(text: &[char], start: usize, end: usize) -> Option<(usize, usize)> {
 	}
 	found
 		.into_iter()
-		.filter(|(open, close)| text[open + 1..*close].iter().any(|ch| ch.is_alphabetic()))
+		.filter(|(open, close)| holds_letter(&text[open + 1..*close]))
 		.max_by_key(|(open, close)| close - open)
 }
 
@@ -256,7 +262,7 @@ fn spelled_span(text: &[char], start: usize, end: usize) -> (usize, usize) {
 			pair_open(text[at]).and_then(|_| scan_open(text, at).map(|open| (open + 1, at)))
 		};
 		match inside {
-			Some((lo, hi)) => text[lo..hi].iter().any(|ch| ch.is_alphabetic()),
+			Some((lo, hi)) => holds_letter(&text[lo..hi]),
 			None => true,
 		}
 	};
@@ -649,7 +655,7 @@ fn strip_with(
 		};
 		if pair_close(text[open]).is_some()
 			&& let Some(close) = scan_close(&text, open)
-			&& text[open + 1..close].iter().any(|ch| ch.is_alphabetic())
+			&& holds_letter(&text[open + 1..close])
 		{
 			text.drain(open..=close);
 			squash(&mut text, open);
@@ -707,14 +713,7 @@ fn strip_spelled(line: &str) -> String {
 // parentheses left out - `free(w)ebnovel(.)com` names `freewebnovel.com`.
 pub fn first_site(plain: &[char], map: &[usize], source: &[char]) -> Option<(usize, usize)> {
 	let kept: Vec<usize> = (0..plain.len())
-		.filter(|at| {
-			let ch = plain[*at];
-			let escaped = ch == '\\'
-				&& plain
-					.get(at + 1)
-					.is_some_and(|next| !next.is_alphanumeric());
-			!escaped && !matches!(ch, '(' | ')')
-		})
+		.filter(|at| !matches!(plain[*at], '(' | ')'))
 		.collect();
 	let view: Vec<char> = kept.iter().map(|at| plain[*at]).collect();
 	// The tld must begin in the source without a pair opening over it: this
