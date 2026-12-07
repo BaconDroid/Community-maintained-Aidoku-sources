@@ -503,13 +503,19 @@ fn source_span(text: &[char], map: &[usize], from: usize, to: usize) -> (usize, 
 	}
 	// A hidden opener at the end of the removal would strand its closer:
 	// take the whole pair instead of splitting it (`f-r-e-e--(h)ello`).
+	// A sentence end just before the opener stops that too: the pair past
+	// the boundary is the next sentence's and stays whole (`(h)ello`).
 	if end > 0
 		&& end < text.len()
 		&& pair_close(text[end - 1]).is_some()
 		&& let Some(close) = scan_close(text, end - 1)
 		&& close >= end
 	{
-		end = close + 1;
+		if end >= 2 && is_sentence_end(text[end - 2]) {
+			end -= 1;
+		} else {
+			end = close + 1;
+		}
 	}
 	(start, end)
 }
@@ -546,7 +552,9 @@ fn foreign_word(text: &[char], at: usize) -> Option<(usize, usize)> {
 		let (from, to) = sentence_span(text, at);
 		let mut words = 0;
 		let mut in_word = false;
-		for (i, ch) in text[from..to].iter().enumerate() {
+		// `to` is inclusive: it is the sentence-end mark itself, or the
+		// last character when the line ends without one.
+		for (i, ch) in text[from..=to.min(text.len() - 1)].iter().enumerate() {
 			if i + from >= at && i + from < end {
 				continue;
 			}
@@ -561,7 +569,13 @@ fn foreign_word(text: &[char], at: usize) -> Option<(usize, usize)> {
 		}
 		words <= 2
 	};
-	let spike = ascii >= 5 && foreign >= 1 && foreign * 4 <= letters;
+	// The weak spike only fires where no sentence end sits in its own
+	// sentence: a credit fragment has no period around it, prose does
+	// (a styled letter mid-sentence with a period keeps the word).
+	let spike = ascii >= 5 && foreign >= 1 && foreign * 4 <= letters && {
+		let (from, to) = sentence_span(text, at);
+		!(from..=to.min(text.len() - 1)).any(|i| is_sentence_end(text[i]))
+	};
 	((foreign >= MIN_FOREIGN) || ratio || spike).then_some((at, end))
 }
 
@@ -591,13 +605,13 @@ fn is_prose(ch: char) -> bool {
 // an adjacent pair unless a sentence end went with it.
 fn strip_with(
 	line: &str,
-	find: impl Fn(&[char]) -> Option<(usize, usize)>,
+	find: impl Fn(&[char], &[usize], &[char]) -> Option<(usize, usize)>,
 	base: impl Fn(&[char], usize, usize) -> (usize, usize),
 ) -> String {
 	let mut text: Vec<char> = line.chars().collect();
 	loop {
 		let (plain, map) = plain_view(&text);
-		let Some((start, end)) = find(&plain) else {
+		let Some((start, end)) = find(&plain, &map, &text) else {
 			break;
 		};
 		let (from, to) = removal_span(&plain, start, end, base(&plain, start, end));
@@ -608,10 +622,14 @@ fn strip_with(
 		// Only a *real* sentence end in the range puts the next sentence past
 		// it: spelling dots (`N.o.v.e.l`) are the spelling, not a boundary.
 		// `closes_sentence` reads the full text - its whitespace may sit out.
+		// Ending the span on a sentence end is the boundary too: the walk
+		// stopped there, so the pair after it belongs to the next sentence
+		// (`f-r-e-e.(h)ello` keeps `(h)`).
 		let consumed_end = text[from..to]
 			.iter()
 			.enumerate()
-			.any(|(i, ch)| is_sentence_end(*ch) && closes_sentence(&text, from + i));
+			.any(|(i, ch)| is_sentence_end(*ch) && closes_sentence(&text, from + i))
+			|| is_sentence_end(text[to - 1]);
 		text.drain(from..to);
 		let resume = squash(&mut text, from);
 		if consumed_end {
@@ -636,7 +654,7 @@ fn strip_with(
 fn strip_foreign(line: &str) -> String {
 	strip_with(
 		line,
-		|plain| (0..plain.len()).find_map(|at| foreign_word(plain, at)),
+		|plain, _, _| (0..plain.len()).find_map(|at| foreign_word(plain, at)),
 		|plain, start, end| {
 			// A word outside the prose blocks gives up its worn marks when
 			// English prose surrounds it, and the whole sentence when little
@@ -649,7 +667,7 @@ fn strip_foreign(line: &str) -> String {
 			let (from, to) = sentence_span(plain, start);
 			let mut words = 0;
 			let mut in_word = false;
-			for (i, ch) in plain[from..to].iter().enumerate() {
+			for (i, ch) in plain[from..=to.min(plain.len() - 1)].iter().enumerate() {
 				let pos = from + i;
 				if pos >= start && pos < end {
 					continue;
@@ -675,7 +693,7 @@ fn strip_foreign(line: &str) -> String {
 fn strip_spelled(line: &str) -> String {
 	strip_with(
 		line,
-		|plain| {
+		|plain, _, _| {
 			let mut at = 0;
 			while at < plain.len() {
 				match spelled_word(plain, at) {
@@ -695,32 +713,65 @@ fn strip_spelled(line: &str) -> String {
 // A dot after an uppercase letter starts a sentence, not an address; the
 // label is read through the pairs the plain view took out, and with the
 // parentheses left out - `free(w)ebnovel(.)com` names `freewebnovel.com`.
-pub fn first_site(text: &[char]) -> Option<(usize, usize)> {
-	let kept: Vec<usize> = (0..text.len())
+pub fn first_site(plain: &[char], map: &[usize], source: &[char]) -> Option<(usize, usize)> {
+	let kept: Vec<usize> = (0..plain.len())
 		.filter(|at| {
-			let ch = text[*at];
-			let escaped =
-				ch == '\\' && text.get(at + 1).is_some_and(|next| !next.is_alphanumeric());
+			let ch = plain[*at];
+			let escaped = ch == '\\'
+				&& plain
+					.get(at + 1)
+					.is_some_and(|next| !next.is_alphanumeric());
 			!escaped && !matches!(ch, '(' | ')')
 		})
 		.collect();
-	let view: Vec<char> = kept.iter().map(|at| text[*at]).collect();
-	let (v_start, v_end) = (0..view.len()).find_map(|at| dot_site(&view, at))?;
-	let start = kept[v_start];
-	// The span ends after the last character the scan matched: a paren the
-	// view stepped over stays outside it, so a pair around the name is read.
-	let end = kept[v_end - 1] + 1;
-	Some((start, end))
+	let view: Vec<char> = kept.iter().map(|at| plain[*at]).collect();
+	// The tld must begin in the source without a pair opening over it: this
+	// view drops every paren, so `f-r-e-e.(h)ello` reads `f-r-e-e.hello` -
+	// but the raw `(` right after the dot says those letters belong to a
+	// pair, not to a host. An escaped paren is the obfuscation family and
+	// passes (`novel\.\(c\)om`, `novel(.)com`). A rejected candidate ends
+	// only this dot: the scan carries on so a later host still reads
+	// (`prefix.(hello) ... frewebnovel.com` finds the site).
+	let mut search_from = 0;
+	while let Some((v_start, v_dot, v_end)) =
+		(search_from..view.len()).find_map(|at| dot_site(&view, at))
+	{
+		let src_dot = map[kept[v_dot]];
+		let mut after = src_dot + 1;
+		let mut escaped = false;
+		while matches!(source.get(after), Some(')') | Some('\\')) {
+			escaped |= source[after] == '\\';
+			after += 1;
+		}
+		if source.get(after) == Some(&'(') && !escaped {
+			search_from = v_dot + 1;
+			continue;
+		}
+		let start = kept[v_start];
+		// The span ends after the last character the scan matched: a paren the
+		// view stepped over stays outside it, so a pair around the name is read.
+		let end = kept[v_end - 1] + 1;
+		return Some((start, end));
+	}
+	None
 }
 
-fn dot_site(view: &[char], dot: usize) -> Option<(usize, usize)> {
+fn dot_site(view: &[char], dot: usize) -> Option<(usize, usize, usize)> {
 	if view.get(dot) != Some(&'.') {
 		return None;
 	}
 	let mut start = dot;
 	while start > 0 {
 		let ch = view[start - 1];
-		if ch.is_whitespace() || ch == '.' {
+		// A quote or angle wrapping the name is a token boundary, not part
+		// of the host: `Visit "frewebnovel.com"` and `See <<frewebnovel.com>>`
+		// both read the label as `frewebnovel`.
+		let wrap = ch == '<'
+			|| ch == '>'
+			|| QUOTES
+				.iter()
+				.any(|(open, close)| ch == *open || ch == *close);
+		if ch.is_whitespace() || ch == '.' || wrap {
 			break;
 		}
 		start -= 1;
@@ -768,7 +819,7 @@ fn dot_site(view: &[char], dot: usize) -> Option<(usize, usize)> {
 	if y_len < MIN_SIDE && !(y_len == 2 && view.get(end) == Some(&'/')) {
 		return None;
 	}
-	(end - first_at >= 1).then_some((start, end))
+	(end - first_at >= 1).then_some((start, dot, end))
 }
 
 fn sentence_span(text: &[char], at: usize) -> (usize, usize) {
@@ -827,12 +878,18 @@ fn sentence_span(text: &[char], at: usize) -> (usize, usize) {
 // starts at the word (`"Go." Read cred.com now.` keeps the quote).
 fn sentence_base(plain: &[char], start: usize) -> (usize, usize) {
 	let (from, to) = sentence_span(plain, start);
-	let before = plain[..start]
-		.iter()
-		.rev()
-		.find(|ch| !ch.is_whitespace())
-		.copied();
-	if before.is_some_and(is_closer_quote) {
+	let before_at = plain[..start].iter().rposition(|ch| !ch.is_whitespace());
+	// A dual quote closes only with an odd count of its own kind before it:
+	// `"Hi there" site` and `'go' site` close on the speech, while the
+	// opening quote of `Visit "site.com"` / `Visit 'site.com'` opens on
+	// the site and the sentence goes with it.
+	let closer = before_at.is_some_and(|at| {
+		let quote = plain[at];
+		is_closer_quote(quote)
+			&& (quote != '"' && quote != '\''
+				|| plain[..at].iter().filter(|ch| **ch == quote).count() % 2 == 1)
+	});
+	if closer {
 		(start, to + 1)
 	} else {
 		(from, to + 1)
@@ -1081,6 +1138,8 @@ mod tests {
 			"He said \"Hi there\""
 		);
 		assert_eq!(strip("<<Wait.>> frewebnovel.com"), "<<Wait.>>");
+		assert_eq!(strip("Visit \"frewebnovel.com\" for more."), "");
+		assert_eq!(strip("Visit 'frewebnovel.com' for more."), "");
 	}
 
 	#[aidoku_test]
@@ -1155,6 +1214,14 @@ mod tests {
 			strip("My username is freewebnovel123."),
 			"My username is freewebnovel123."
 		);
+		assert_eq!(
+			strip("Ask about \u{416}\u{416} X"),
+			"Ask about \u{416}\u{416} X"
+		);
+		assert_eq!(
+			strip("The guard said welc\u{1D44C}me and opened the gate."),
+			"The guard said welc\u{1D44C}me and opened the gate."
+		);
 	}
 
 	#[aidoku_test]
@@ -1224,6 +1291,7 @@ mod tests {
 		assert_eq!(strip("X f-r-e-e. (Next) here"), "X (Next) here");
 		assert_eq!(strip("X f-r-e-e.( Next) here"), "X ( Next) here");
 		assert_eq!(strip("f-r-e-e--(h)ello"), "ello");
+		assert_eq!(strip("X f-r-e-e.(h)ello"), "X (h)ello");
 	}
 
 	#[aidoku_test]
@@ -1264,6 +1332,7 @@ mod tests {
 			strip("He waited. The source of this content is frewebnovel.com."),
 			"He waited."
 		);
+		assert_eq!(strip("See <<frewebnovel.com>> for more."), "");
 		assert_eq!(
 			strip(
 				" Google search \u{1D5F3}\u{1D667}\u{1D626}\u{1D486}\u{1D464}\
@@ -1321,6 +1390,10 @@ mod tests {
 	fn a_pair_holding_a_word_is_not_read_through() {
 		let line = "The source is fre(ew)ebnovel";
 		assert_eq!(strip(line), line);
+		assert_eq!(
+			strip("prefix.(hello) remains. Read frewebnovel.com now."),
+			"prefix.(hello) remains."
+		);
 	}
 
 	#[aidoku_test]

@@ -200,7 +200,7 @@ ellipsis prose (`I...don't...hmm`).
    (`https://freweovel.com` reads `freweovel.com`), while the span still starts at the token start; after the
    dot, the first letter must be lowercase, then `y` = at least `MIN_SIDE` (3)
    alphanumeric characters - except a two-character `y` directly before a path
-   (`freweovel.co/chapter-1` is a credit, `focusboost.sh:` is a file). *Stops*: at a space or dot for `x`; if `x` or `y`
+   (`freweovel.co/chapter-1` is a credit, `focusboost.sh:` is a file). A quote or angle mark wrapping the name is a token boundary too, not part of the host: `Visit "frewebnovel.com"` and `See <<frewebnovel.com>>` both read the label as `frewebnovel`. In the source, a raw `(` right after the dot rejects that candidate - the pair owns those letters - and the next dot is tried, so a later host still reads (`prefix.(hello) ... frewebnovel.com` finds the site); an escaped paren passes (the obfuscation family, `novel\.\(c\)om`). *Stops*: at a space, a dot, or a wrapping quote/angle for `x`; if `x` or `y`
    is too short or the token holds a forbidden character, the next dot is
    tried. *Success*: the span starts at the first char of the token and ends
    just after the last character of the site.
@@ -214,7 +214,10 @@ ellipsis prose (`I...don't...hmm`).
    *Exception*: a closing quote (`QUOTES`) standing directly before the site is the
    boundary when the quoted speech has no sentence end of its own - the base
    starts at the site (`He said "Hi there" freweovel.com now.` keeps the
-   quote). The same boundary fires when the speech closed to the left is
+   quote). A dual quote (`"` or `'`) counts as closing only with an odd
+   count of its own kind before it, so the opening quote of
+   `Visit 'frewebnovel.com'` opens on the site and the sentence goes with
+   it. The same boundary fires when the speech closed to the left is
    already finished: the scan stops right after that closing quote, so the
    dialogue stays and only the credit leaves (`He said "Hi there" Read
    freweovel.com now.` -> `He said "Hi there"`).
@@ -225,7 +228,11 @@ ellipsis prose (`I...don't...hmm`).
    pair wins and must hold at least one letter. *Result*:
    `removal_span()` = union of the base span and the pair.
 5. **Back to source.** `source_span()`: plain-view indices read in the source
-   text; a hidden pair wrapping the first removed char leaves with it; a `\`
+   text; a hidden pair wrapping the first removed char leaves with it, except
+   when a sentence end sits just before the opener - then the pair past the
+   boundary belongs to the next sentence and stays whole
+   (`X f-r-e-e.(h)ello` keeps `(h)`, `f-r-e-e--(h)ello` still takes the pair);
+   a `\`
    before a removed mark leaves with it; the `\` run before the first
    *retained* char stays whole (`\\*italic*` keeps both backslashes). *Stops*: if the span is empty (`to <= from`), nothing is
    removed.
@@ -245,6 +252,12 @@ freewёbnoνel\.com
 
 “Why not give it a shot\? I’ll keep an eye on her\.” freewebnσvel\.cøm
   -> "“Why not give it a shot\? I’ll keep an eye on her\.”"
+
+Visit "frewebnovel.com" for more.
+  -> ""
+
+See <<frewebnovel.com>> for more.
+  -> ""
 
 Rain\.exe
   -> (kept)               (MIN_DOMAIN: `Rain` is 4)
@@ -298,7 +311,11 @@ separators.
    pair wins and must hold at least one letter. *Result*:
    `removal_span()` = union of the worn marks and the pair.
 5. **Back to source.** `source_span()`: plain-view indices read in the source
-   text; a hidden pair wrapping the first removed char leaves with it; a `\`
+   text; a hidden pair wrapping the first removed char leaves with it, except
+   when a sentence end sits just before the opener - then the pair past the
+   boundary belongs to the next sentence and stays whole
+   (`X f-r-e-e.(h)ello` keeps `(h)`, `f-r-e-e--(h)ello` still takes the pair);
+   a `\`
    before a removed mark leaves with it; the `\` run before the first
    *retained* char stays whole (`\\*italic*` keeps both backslashes). *Stops*: if the span is empty (`to <= from`), nothing is
    removed.
@@ -338,12 +355,15 @@ name is listed anywhere in the code.
    inside an English sentence never fire.
 2. *Spike* - at least 5 ASCII letters carrying 1 or more letters outside
    the prose blocks, at most a quarter of the letters (the styled letters
-   planted inside an ASCII word). This is what catches the domain-less
-   Delve credits.
+   planted inside an ASCII word), **and** no sentence end anywhere in the
+   word's own sentence. This is what catches the domain-less Delve
+   credits; the sentence-end condition is what keeps a styled letter in
+   prose.
 3. `MIN_FOREIGN` (3) foreign letters on their own.
 
-At 1 or 2 foreign letters with no spike and no ratio a normal word with
-one styled character (`chapt𝒆r`) does not fire.
+The spike is the only reading a 1-2 foreign letter word can match, and
+it needs no sentence end: `The chapt𝒆r ended before dawn.` keeps the
+word, a period-less credit fragment does not.
 
 **Steps.**
 1. **View.** `plain_view()`: the line without escapes or single-letter pairs.
@@ -354,7 +374,7 @@ one styled character (`chapt𝒆r`) does not fire.
    whitespace). *Threshold*: the three shape readings of *Threshold*
    above - ratio with its two guards, spike, `MIN_FOREIGN` (3). *Stops*: at the end of the alphanumeric run;
    otherwise the next word is tried.
-3. **Base.** *Starts*: the found word. *Looks for*: two cases - when little English is left in the word's sentence (at most 3 English words outside it, which holds for every word below `MIN_FOREIGN` by construction of the find) the whole sentence goes (rule 1's construction: previous sentence end to next, quote guard, closed-speech barrier); with `MIN_FOREIGN` or more foreign letters **and** more English around it the word gives up its worn marks, same as rule 2 (`spelled_span()`: nearest non-whitespace marks, one per turn per side, stop at the first alphanumeric; empty side -> everything left on the other side leaves). *Stops*: the sentence end or the first alphanumeric (marks case).
+3. **Base.** *Starts*: the found word. *Looks for*: two cases - when the word has fewer than `MIN_FOREIGN` foreign letters (the weak-spike case: its own sentence goes only because the spike already proved no sentence end sits in it) or little English is left in the word's sentence (at most 3 English words outside it), the whole sentence goes (rule 1's construction: previous sentence end to next, quote guard, closed-speech barrier); with `MIN_FOREIGN` or more foreign letters **and** more English around it the word gives up its worn marks, same as rule 2 (`spelled_span()`: nearest non-whitespace marks, one per turn per side, stop at the first alphanumeric; empty side -> everything left on the other side leaves). *Stops*: the sentence end or the first alphanumeric (marks case).
 4. **Widen: the pair.** *Starts*: both ends of the word. *Looks for*: left,
    a `PAIRS` opener; right, its matched closer, reachable by stepping
    through non-alphanumeric characters; the walk also stops at a
@@ -362,7 +382,11 @@ one styled character (`chapt𝒆r`) does not fire.
    the line; the widest pair wins and must hold at least one letter.
    *Result*: `removal_span()` = union of the worn marks and the pair.
 5. **Back to source.** `source_span()`: plain-view indices read in the source
-   text; a hidden pair wrapping the first removed char leaves with it; a `\`
+   text; a hidden pair wrapping the first removed char leaves with it, except
+   when a sentence end sits just before the opener - then the pair past the
+   boundary belongs to the next sentence and stays whole
+   (`X f-r-e-e.(h)ello` keeps `(h)`, `f-r-e-e--(h)ello` still takes the pair);
+   a `\`
    before a removed mark leaves with it; the `\` run before the first
    *retained* char stays whole (`\\*italic*` keeps both backslashes). *Stops*: if the span is empty (`to <= from`), nothing is
    removed.
@@ -401,7 +425,7 @@ Read latest chapters at f\(r\)eewebnov𝒆l Only
 | Element | Rule 1 (URL) | Rule 2 (spelled) | Rule 3 (foreign) |
 |:--|:--|:--|:--|
 | Threshold | `MIN_SIDE` + `MIN_DOMAIN` | `MIN_LETTERS` + `MIN_SEPARATORS` | shape: ratio / spike / `MIN_FOREIGN` |
-| Base span | whole sentence | marks + letters | sentence (little English around) / marks + letters |
+| Base span | whole sentence | marks + letters | sentence (weak spike, or little English around) / marks + letters |
 | Pair widening | `removal_span()` | `removal_span()` | `removal_span()` |
 | Pair reading | `pair_of()` | `pair_of()` | `pair_of()` |
 | Unescaped view | `plain_view()` | `plain_view()` | `plain_view()` |
@@ -413,4 +437,3 @@ The three rules share the same reading and removal primitives. The only
 difference is the premise (what to find) and the base span (what to remove
 first). The pair is no longer a branch that replaces the span: it widens it,
 in all three rules.
-
