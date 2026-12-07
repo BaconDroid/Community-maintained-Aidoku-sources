@@ -550,24 +550,7 @@ fn foreign_word(text: &[char], at: usize) -> Option<(usize, usize)> {
 		.all(|ch| !ch.is_alphabetic() || is_prose(*ch) || is_cjk(*ch));
 	let ratio = letters >= 2 && foreign * 2 >= letters && !cjk && {
 		let (from, to) = sentence_span(text, at);
-		let mut words = 0;
-		let mut in_word = false;
-		// `to` is inclusive: it is the sentence-end mark itself, or the
-		// last character when the line ends without one.
-		for (i, ch) in text[from..=to.min(text.len() - 1)].iter().enumerate() {
-			if i + from >= at && i + from < end {
-				continue;
-			}
-			if ch.is_ascii_alphabetic() {
-				if !in_word {
-					words += 1;
-					in_word = true;
-				}
-			} else {
-				in_word = false;
-			}
-		}
-		words <= 2
+		english_words_outside(text, from, to, (at, end)) <= 2
 	};
 	// The weak spike only fires where no sentence end sits in its own
 	// sentence: a credit fragment has no period around it, prose does
@@ -577,6 +560,30 @@ fn foreign_word(text: &[char], at: usize) -> Option<(usize, usize)> {
 		!(from..=to.min(text.len() - 1)).any(|i| is_sentence_end(text[i]))
 	};
 	((foreign >= MIN_FOREIGN) || ratio || spike).then_some((at, end))
+}
+
+// English words in the sentence outside the span the rule is reading: the
+// ratio guard accepts at most two, the base choice at most three. `to` is
+// inclusive - the sentence-end mark itself, or the last character when the
+// line ends without one - so the slice clamps to the last index.
+fn english_words_outside(text: &[char], from: usize, to: usize, skip: (usize, usize)) -> usize {
+	let mut words = 0;
+	let mut in_word = false;
+	for (i, ch) in text[from..=to.min(text.len() - 1)].iter().enumerate() {
+		let pos = from + i;
+		if pos >= skip.0 && pos < skip.1 {
+			continue;
+		}
+		if ch.is_ascii_alphabetic() {
+			if !in_word {
+				words += 1;
+				in_word = true;
+			}
+		} else {
+			in_word = false;
+		}
+	}
+	words
 }
 
 fn is_cjk(ch: char) -> bool {
@@ -665,22 +672,7 @@ fn strip_foreign(line: &str) -> String {
 				.filter(|ch| ch.is_alphabetic() && !is_prose(**ch))
 				.count();
 			let (from, to) = sentence_span(plain, start);
-			let mut words = 0;
-			let mut in_word = false;
-			for (i, ch) in plain[from..=to.min(plain.len() - 1)].iter().enumerate() {
-				let pos = from + i;
-				if pos >= start && pos < end {
-					continue;
-				}
-				if ch.is_ascii_alphabetic() {
-					if !in_word {
-						words += 1;
-						in_word = true;
-					}
-				} else {
-					in_word = false;
-				}
-			}
+			let words = english_words_outside(plain, from, to, (start, end));
 			if foreign < MIN_FOREIGN || words <= 3 {
 				sentence_base(plain, start)
 			} else {
@@ -781,7 +773,7 @@ fn dot_site(view: &[char], dot: usize) -> Option<(usize, usize, usize)> {
 	// (`I...don't...hmm`) fails the character check.
 	let mut domain = &view[start..dot];
 	// A slash may label a path before the dot (`docs/index.html`); the token
-	// keeps its start for the quote-tail check in `strip_site`.
+	// keeps its start for the quote-tail check in `sentence_base`.
 	if let Some(offset) = domain
 		.windows(3)
 		.position(|window| window == [':', '/', '/'])
@@ -819,7 +811,7 @@ fn dot_site(view: &[char], dot: usize) -> Option<(usize, usize, usize)> {
 	if y_len < MIN_SIDE && !(y_len == 2 && view.get(end) == Some(&'/')) {
 		return None;
 	}
-	(end - first_at >= 1).then_some((start, dot, end))
+	Some((start, dot, end))
 }
 
 fn sentence_span(text: &[char], at: usize) -> (usize, usize) {
