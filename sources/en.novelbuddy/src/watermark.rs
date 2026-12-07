@@ -43,6 +43,12 @@ fn is_pair_mark(ch: char) -> bool {
 	pair_open(ch).is_some() || pair_close(ch).is_some()
 }
 
+// A pair holding a letter is worn decoration; a letterless pair is text.
+// Every walk that reads a pair interior asks this one question.
+fn holds_letter(span: &[char]) -> bool {
+	span.iter().any(|ch| ch.is_alphabetic())
+}
+
 fn is_mark(ch: char) -> bool {
 	!ch.is_alphanumeric()
 }
@@ -164,7 +170,7 @@ fn pair_of(text: &[char], start: usize, end: usize) -> Option<(usize, usize)> {
 		if pair_open(ch).is_some()
 			&& let Some(open) = scan_open(text, before)
 		{
-			if !text[open + 1..before].iter().any(|ch| ch.is_alphabetic()) {
+			if !holds_letter(&text[open + 1..before]) {
 				break;
 			}
 			found.push((open, before));
@@ -180,7 +186,7 @@ fn pair_of(text: &[char], start: usize, end: usize) -> Option<(usize, usize)> {
 		if pair_close(ch).is_some()
 			&& let Some(close) = scan_close(text, after)
 		{
-			if !text[after + 1..close].iter().any(|ch| ch.is_alphabetic()) {
+			if !holds_letter(&text[after + 1..close]) {
 				break;
 			}
 			found.push((after, close));
@@ -189,7 +195,7 @@ fn pair_of(text: &[char], start: usize, end: usize) -> Option<(usize, usize)> {
 	}
 	found
 		.into_iter()
-		.filter(|(open, close)| text[open + 1..*close].iter().any(|ch| ch.is_alphabetic()))
+		.filter(|(open, close)| holds_letter(&text[open + 1..*close]))
 		.max_by_key(|(open, close)| close - open)
 }
 
@@ -256,7 +262,7 @@ fn spelled_span(text: &[char], start: usize, end: usize) -> (usize, usize) {
 			pair_open(text[at]).and_then(|_| scan_open(text, at).map(|open| (open + 1, at)))
 		};
 		match inside {
-			Some((lo, hi)) => text[lo..hi].iter().any(|ch| ch.is_alphabetic()),
+			Some((lo, hi)) => holds_letter(&text[lo..hi]),
 			None => true,
 		}
 	};
@@ -550,24 +556,7 @@ fn foreign_word(text: &[char], at: usize) -> Option<(usize, usize)> {
 		.all(|ch| !ch.is_alphabetic() || is_prose(*ch) || is_cjk(*ch));
 	let ratio = letters >= 2 && foreign * 2 >= letters && !cjk && {
 		let (from, to) = sentence_span(text, at);
-		let mut words = 0;
-		let mut in_word = false;
-		// `to` is inclusive: it is the sentence-end mark itself, or the
-		// last character when the line ends without one.
-		for (i, ch) in text[from..=to.min(text.len() - 1)].iter().enumerate() {
-			if i + from >= at && i + from < end {
-				continue;
-			}
-			if ch.is_ascii_alphabetic() {
-				if !in_word {
-					words += 1;
-					in_word = true;
-				}
-			} else {
-				in_word = false;
-			}
-		}
-		words <= 2
+		english_words_outside(text, from, to, (at, end)) <= 2
 	};
 	// The weak spike only fires where no sentence end sits in its own
 	// sentence: a credit fragment has no period around it, prose does
@@ -577,6 +566,30 @@ fn foreign_word(text: &[char], at: usize) -> Option<(usize, usize)> {
 		!(from..=to.min(text.len() - 1)).any(|i| is_sentence_end(text[i]))
 	};
 	((foreign >= MIN_FOREIGN) || ratio || spike).then_some((at, end))
+}
+
+// English words in the sentence outside the span the rule is reading: the
+// ratio guard accepts at most two, the base choice at most three. `to` is
+// inclusive - the sentence-end mark itself, or the last character when the
+// line ends without one - so the slice clamps to the last index.
+fn english_words_outside(text: &[char], from: usize, to: usize, skip: (usize, usize)) -> usize {
+	let mut words = 0;
+	let mut in_word = false;
+	for (i, ch) in text[from..=to.min(text.len() - 1)].iter().enumerate() {
+		let pos = from + i;
+		if pos >= skip.0 && pos < skip.1 {
+			continue;
+		}
+		if ch.is_ascii_alphabetic() {
+			if !in_word {
+				words += 1;
+				in_word = true;
+			}
+		} else {
+			in_word = false;
+		}
+	}
+	words
 }
 
 fn is_cjk(ch: char) -> bool {
@@ -642,7 +655,7 @@ fn strip_with(
 		};
 		if pair_close(text[open]).is_some()
 			&& let Some(close) = scan_close(&text, open)
-			&& text[open + 1..close].iter().any(|ch| ch.is_alphabetic())
+			&& holds_letter(&text[open + 1..close])
 		{
 			text.drain(open..=close);
 			squash(&mut text, open);
@@ -665,22 +678,7 @@ fn strip_foreign(line: &str) -> String {
 				.filter(|ch| ch.is_alphabetic() && !is_prose(**ch))
 				.count();
 			let (from, to) = sentence_span(plain, start);
-			let mut words = 0;
-			let mut in_word = false;
-			for (i, ch) in plain[from..=to.min(plain.len() - 1)].iter().enumerate() {
-				let pos = from + i;
-				if pos >= start && pos < end {
-					continue;
-				}
-				if ch.is_ascii_alphabetic() {
-					if !in_word {
-						words += 1;
-						in_word = true;
-					}
-				} else {
-					in_word = false;
-				}
-			}
+			let words = english_words_outside(plain, from, to, (start, end));
 			if foreign < MIN_FOREIGN || words <= 3 {
 				sentence_base(plain, start)
 			} else {
@@ -715,14 +713,7 @@ fn strip_spelled(line: &str) -> String {
 // parentheses left out - `free(w)ebnovel(.)com` names `freewebnovel.com`.
 pub fn first_site(plain: &[char], map: &[usize], source: &[char]) -> Option<(usize, usize)> {
 	let kept: Vec<usize> = (0..plain.len())
-		.filter(|at| {
-			let ch = plain[*at];
-			let escaped = ch == '\\'
-				&& plain
-					.get(at + 1)
-					.is_some_and(|next| !next.is_alphanumeric());
-			!escaped && !matches!(ch, '(' | ')')
-		})
+		.filter(|at| !matches!(plain[*at], '(' | ')'))
 		.collect();
 	let view: Vec<char> = kept.iter().map(|at| plain[*at]).collect();
 	// The tld must begin in the source without a pair opening over it: this
@@ -781,7 +772,7 @@ fn dot_site(view: &[char], dot: usize) -> Option<(usize, usize, usize)> {
 	// (`I...don't...hmm`) fails the character check.
 	let mut domain = &view[start..dot];
 	// A slash may label a path before the dot (`docs/index.html`); the token
-	// keeps its start for the quote-tail check in `strip_site`.
+	// keeps its start for the quote-tail check in `sentence_base`.
 	if let Some(offset) = domain
 		.windows(3)
 		.position(|window| window == [':', '/', '/'])
@@ -819,7 +810,7 @@ fn dot_site(view: &[char], dot: usize) -> Option<(usize, usize, usize)> {
 	if y_len < MIN_SIDE && !(y_len == 2 && view.get(end) == Some(&'/')) {
 		return None;
 	}
-	(end - first_at >= 1).then_some((start, dot, end))
+	Some((start, dot, end))
 }
 
 fn sentence_span(text: &[char], at: usize) -> (usize, usize) {
