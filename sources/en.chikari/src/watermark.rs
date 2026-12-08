@@ -751,15 +751,20 @@ fn strip_site(line: &str) -> String {
 	})
 }
 
-fn is_frame_mark(ch: char) -> bool {
-	!ch.is_alphanumeric() && !ch.is_whitespace()
+fn is_quote(ch: char) -> bool {
+	QUOTES
+		.iter()
+		.any(|(open, close)| *open == ch || *close == ch)
 }
 
+fn is_frame_mark(ch: char) -> bool {
+	!ch.is_alphanumeric() && !ch.is_whitespace() && !is_pair_mark(ch) && !is_quote(ch)
+}
 fn is_exotic_mark(ch: char) -> bool {
 	!ch.is_alphanumeric() && !is_prose(ch)
 }
 
-fn framed_word(text: &[char]) -> Option<(usize, usize)> {
+fn framed(text: &[char]) -> Option<(usize, usize)> {
 	let mut at = 0;
 	while at < text.len() {
 		let mark = text[at];
@@ -767,70 +772,61 @@ fn framed_word(text: &[char]) -> Option<(usize, usize)> {
 			at += 1;
 			continue;
 		}
-		let mut after_run = at;
-		while after_run < text.len() && text[after_run] == mark {
-			after_run += 1;
+		let mut left_end = at;
+		while left_end < text.len() && text[left_end] == mark {
+			left_end += 1;
 		}
-		let mut word_start = after_run;
-		while word_start < text.len() && text[word_start].is_whitespace() {
-			word_start += 1;
+		let mut word_at = left_end;
+		while word_at < text.len() && text[word_at].is_whitespace() {
+			word_at += 1;
 		}
-		let mut word_end = word_start;
-		while word_end < text.len() && text[word_end].is_alphanumeric() {
-			word_end += 1;
-		}
-		if word_end > word_start {
-			let word = &text[word_start..word_end];
-			let foreign = word.iter().any(|ch| ch.is_alphabetic() && !is_prose(*ch));
-			let ascii = word.iter().any(|ch| ch.is_ascii_alphabetic());
-			if foreign && (ascii || is_exotic_mark(mark)) {
-				let mut close_start = word_end;
-				while close_start < text.len() && text[close_start].is_whitespace() {
-					close_start += 1;
-				}
-				let mut close_end = close_start;
-				while close_end < text.len() && text[close_end] == mark {
-					close_end += 1;
-				}
-				if close_end > close_start {
-					return Some((at, close_end));
-				}
+		let word_end = (word_at..text.len())
+			.take_while(|&i| text[i].is_alphanumeric())
+			.last()
+			.map_or(word_at, |i| i + 1);
+		if word_end > word_at {
+			if !text[word_at..word_end]
+				.iter()
+				.any(|ch| ch.is_alphabetic() && !is_prose(*ch))
+			{
+				at = left_end;
+				continue;
 			}
+			let mut close_at = word_end;
+			while close_at < text.len() && text[close_at].is_whitespace() {
+				close_at += 1;
+			}
+			let Some(&close) = text.get(close_at) else {
+				at = left_end;
+				continue;
+			};
+			if !is_frame_mark(close) {
+				at = left_end;
+				continue;
+			}
+			let mut close_end = close_at;
+			while close_end < text.len() && text[close_end] == close {
+				close_end += 1;
+			}
+			return Some((at, close_end));
 		}
-		at = after_run.max(at + 1);
-	}
-	None
-}
-
-fn framed_paren(text: &[char]) -> Option<(usize, usize)> {
-	for open in 0..text.len() {
-		if text[open] != '(' {
+		if word_at == left_end {
+			at = left_end;
 			continue;
 		}
-		let mut start = open;
-		let mut marks = 0;
-		let mut scan = open;
-		loop {
-			while scan > 0 && text[scan - 1].is_whitespace() {
-				scan -= 1;
-			}
-			if scan > 0 && is_exotic_mark(text[scan - 1]) {
-				scan -= 1;
-				start = scan;
-				marks += 1;
-			} else {
-				break;
-			}
-		}
-		if marks == 0 {
-			continue;
-		}
-		let Some(close) = scan_close(text, open) else {
+		let Some(&close) = text.get(word_at) else {
+			at = left_end;
 			continue;
 		};
-		if holds_letter(&text[open + 1..close]) {
-			return Some((start, close + 1));
+		if close != mark || !is_frame_mark(close) || !is_exotic_mark(mark) {
+			at = left_end;
+			continue;
 		}
+		let mut close_end = word_at;
+		while close_end < text.len() && text[close_end] == close {
+			close_end += 1;
+		}
+		return Some((at, close_end));
 	}
 	None
 }
@@ -838,7 +834,7 @@ fn framed_paren(text: &[char]) -> Option<(usize, usize)> {
 fn strip_framed(line: &str) -> String {
 	strip_with(
 		line,
-		|plain, _, _| framed_word(plain).or_else(|| framed_paren(plain)),
+		|plain, _, _| framed(plain),
 		|_, start, end| (start, end),
 	)
 }
@@ -1141,6 +1137,14 @@ mod tests {
 	}
 
 	#[aidoku_test]
+	fn a_frame_reads_two_different_marks() {
+		assert_eq!(
+			strip("Is it the # N\u{43E}v\u{435}light * end?"),
+			"Is it the end?"
+		);
+	}
+
+	#[aidoku_test]
 	fn an_ascii_frame_around_plain_prose_stays() {
 		assert_eq!(
 			strip("*italic* and **bold** stay"),
@@ -1158,6 +1162,12 @@ mod tests {
 			),
 			"Soon, my talent \u{300A}Calm Thinking\u{300B} was activated and brought back some composure."
 		);
+	}
+
+	#[aidoku_test]
+	fn a_scene_separator_of_two_different_notes_stays() {
+		let separator = "\"\u{266A} \u{266B} \\~\"";
+		assert_eq!(strip(separator), separator);
 	}
 
 	#[aidoku_test]
