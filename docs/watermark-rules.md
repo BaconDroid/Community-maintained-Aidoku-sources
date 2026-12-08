@@ -174,8 +174,9 @@ what it looks for, when it stops) is in each rule below.
 rule 1), a spelled run (rule 2), or letters outside the prose blocks -
 inside the word (rule 3's three readings); rules 1-3 read inside the
 word and never the marks around it. Rule 4 reads exactly that: the frame
-itself - the same mark on both sides of a mixed-script word, or exotic
-marks glued to a lettered bracket (Rule 4 below). A line that
+itself - two marks (possibly different, never a quote or a pair) around
+a word that holds a foreign letter, or the same exotic mark on both
+sides without a word (Rule 4 below). A line that
 carries none of these is out of scope and stays: an ASCII notice
 (`stolen from novelbuddy`), a character name (`Punchnoi`), a plain
 phrase. That is the filter working, not a miss. No site or domain name
@@ -425,67 +426,84 @@ Read latest chapters at f\(r\)eewebnov𝒆l Only
 
 ### Rule 4: standardized frame
 
-**Premise.** A frame: the same non-alphanumeric mark on both sides of a
-word (`# Nоvеlight #`), or exotic marks glued to a parenthetical credit
-(`* * (Don't copy, read here)`). The framed word must mix scripts (a
-Latin skeleton with styled letters - the site's name shape) or the frame
-marks must sit outside the prose blocks, so an ASCII frame around plain
-prose (`*italic*`, `# Chapter Title #`) stays text: the word is not
-mixed and the mark is prose.
+**Premise.** A frame, two shapes:
+- **with a word**: two non-alphanumeric marks bracket a word - the
+  marks **may differ** (`# Nоvеlight #`, `* Nоvеlight *`), but never a
+  quote or a pair: quotes and pairs belong to `QUOTES`/`PAIRS`. The
+  word must hold **at least one letter outside the prose blocks**;
+- **without a word**: the **same** exotic mark (outside the prose
+  blocks) on both sides with only whitespace between them
+  (`❁ ❁ (Don't copy, read here)` - the nameless credit of 190.1).
 
-**Threshold.** No constant: shape only - a mixed word (at least one
-letter outside the prose blocks **and** at least one ASCII letter) or an
-exotic mark (non-alphanumeric, outside the prose blocks); for the
-parenthetical reading, at least one exotic mark before `(` and the pair
-must hold a letter.
+The first shape keeps ASCII marks (`#`) because the word's foreign
+letter is the evidence; the second demands exoticness **and** identity
+of the two marks, otherwise ASCII punctuation around prose
+(`Your Contribution: <>`) and a scene separator of two different music
+notes (`♩ ♫`) would be eaten - both are regression tests.
+
+**Threshold.** No constant: shape only - at least one letter outside
+the prose blocks in the framed word, or the same exotic mark on both
+sides without a word.
 
 **Steps.**
 1. **View.** `plain_view()`: the line without escapes or single-letter pairs.
-2. **Find the frame.** *Start*: frame-word reading - every non-alphanumeric
-   non-whitespace char; frame-paren reading - every `(`. *Search*:
-   frame-word - a run of the mark, spaces, one alphanumeric word, spaces,
-   a run of the same mark; the word must be mixed or the mark exotic.
-   Frame-paren - walk left over spaces and exotic marks (stop at the first
-   letter or non-exotic mark), at least one exotic mark, then the matched
-   `)` holding a letter. *Threshold*: mixed word or exotic mark
-   (frame-word); at least one exotic mark and a lettered pair
-   (frame-paren). *Stop*: no word, different closing mark, or a
-   non-mixed word (frame-word); first letter reached with no exotic mark,
-   no `)`, or a pair without a letter (frame-paren) - move to the next
-   mark.
+2. **Find the frame.** *Start*: every non-alphanumeric non-whitespace
+   char that is neither a quote nor a pair mark. *Search* - with-word
+   shape: a run of the mark, spaces, one alphanumeric word, spaces, a
+   mark (which may differ from the first); the word must hold at least
+   one letter outside the prose blocks, otherwise restart after the
+   opening mark's run. Without-word shape: at least one space, then the
+   **same** exotic mark as the first. *Threshold*: a foreign letter in
+   the word; an identical exotic mark for the without-word shape.
+   *Stop*: word without a foreign letter, no closing mark, a closing
+   mark that is not exotic or not identical (without-word shape) -
+   restart after the run.
 3. **Base: the frame itself.** The found span *is* the base span
-   (identity): no sentence, no worn marks - the whole frame (marks on
-   both sides, or marks through the closing paren) is the credit.
-4. **Widen: the pair.** `removal_span()` - same as rules 1-3.
+   (identity): no sentence, no worn marks.
+4. **Widen: the pair.** `removal_span()` - same as rules 1-3: it is
+   `pair_of()` that takes the lettered parenthetical glued **after** the
+   frame (`❁ ❁ (Don't copy, read here)` leaves as one block, a
+   letterless parenthetical stays); no dedicated parenthetical reading.
 5. **Back to source.** `source_span()` - same as rules 1-3.
 6. **Removal.** `drain` of the span, then `squash()`.
-7. **Pair beside.** same as rules 1-3: the parenthetical that follows a
-   frame-word and holds a letter goes too (`* Nоvеlight * (Continue
-   reading)` leaves nothing behind).
+7. **Pair beside.** same as rules 1-3.
 8. **Loop.** same as rules 1-3.
 
 **Order.** Rule 4 runs last: rules 1-3 keep priority and their
 sentence/marks bases; rule 4 only reads what they left.
 
-**Status.** Implemented on branch `pr/chikari-watermark-rule4`: 46/46
-en.chikari tests (3 new), dev bank 53/53, 240-chapter corpus unchanged
-(0 false positives), 9 real chikari/NovelBuddy lines removed
-surgically; fmt/clippy/package/verify green. Not yet ported to
-en.novelbuddy (byte-identical copy to sync).
+**Status.** Implemented on branch `pr/chikari-watermark-rule4` (single-
+finder revision): 48/48 en.chikari tests (5 new), dev bank 55/55,
+240-chapter corpus unchanged (0 false positives), 9 real
+chikari/NovelBuddy lines removed surgically; fmt/clippy/package/verify
+green. Sourcery review (4 comments) addressed in `8b172c1b`: the
+dedicated `scan_close` loop (quadratic) and the parenthetical finder
+(eating prose) are deleted - structural fixes; 2 theoretical residuals
+documented in the replies (`《кофе》`, `*Рeй*`), 0 corpus occurrences.
+Not yet ported to en.novelbuddy (byte-identical copy to sync).
+
+**Known residuals (0 corpus occurrences):** a fully foreign word
+inside exotic quotes (`《кофе》`) or a mixed-script word in ASCII
+emphasis (`*Рeй*`) would match - at >= 3 foreign letters rule 3 takes
+over before rule 4; beyond that, it is the accepted cost of the simple
+"at least one letter outside the prose blocks" condition.
 
 **Examples.**
 ```
 Yes, ... the # Nоvеlight # opportune time for an invasion?
   -> Yes, ... the opportune time for an invasion?
 
-knelt down, ❀ ❀ (Don't copy, read here) falling face-first ...
+Is it the # Nоvеlight * end?
+  -> Is it the end?               (different marks allowed)
+
+knelt down, ❁ ❁ (Don't copy, read here) falling face-first ...
   -> knelt down, falling face-first ...
 
 *italic* and **bold** stay
-  -> (kept)               (ASCII frame around an ASCII word)
+  -> (kept)               (word holds no letter outside the prose blocks)
 
-# Chapter Title # stays
-  -> (kept)
+"♩ ♫ \~" stays
+  -> (kept)               (scene separator: two different notes)
 ```
 
 ---
@@ -494,7 +512,7 @@ knelt down, ❀ ❀ (Don't copy, read here) falling face-first ...
 
 | Element | Rule 1 (URL) | Rule 2 (spelled) | Rule 3 (foreign) | Rule 4 (frame) |
 |:--|:--|:--|:--|:--|
-| Threshold | `MIN_SIDE` + `MIN_DOMAIN` | `MIN_LETTERS` + `MIN_SEPARATORS` | shape: ratio / spike / `MIN_FOREIGN` | shape: mixed word / exotic marks (no constant) |
+| Threshold | `MIN_SIDE` + `MIN_DOMAIN` | `MIN_LETTERS` + `MIN_SEPARATORS` | shape: ratio / spike / `MIN_FOREIGN` | shape: foreign letter in the word / identical exotic mark without a word (no constant) |
 | Base span | whole sentence | marks + letters | sentence (weak spike, or little English around) / marks + letters | the frame itself (identity span) |
 | Pair widening | `removal_span()` | `removal_span()` | `removal_span()` | `removal_span()` |
 | Pair reading | `pair_of()` | `pair_of()` | `pair_of()` | `pair_of()` |
