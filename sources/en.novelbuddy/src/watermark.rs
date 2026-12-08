@@ -751,6 +751,94 @@ fn strip_site(line: &str) -> String {
 	})
 }
 
+fn is_quote(ch: char) -> bool {
+	QUOTES
+		.iter()
+		.any(|(open, close)| *open == ch || *close == ch)
+}
+
+fn is_frame_mark(ch: char) -> bool {
+	!ch.is_alphanumeric() && !ch.is_whitespace() && !is_pair_mark(ch) && !is_quote(ch)
+}
+fn is_exotic_mark(ch: char) -> bool {
+	!ch.is_alphanumeric() && !is_prose(ch)
+}
+
+fn framed(text: &[char]) -> Option<(usize, usize)> {
+	let mut at = 0;
+	while at < text.len() {
+		let mark = text[at];
+		if !is_frame_mark(mark) {
+			at += 1;
+			continue;
+		}
+		let mut left_end = at;
+		while left_end < text.len() && text[left_end] == mark {
+			left_end += 1;
+		}
+		let mut word_at = left_end;
+		while word_at < text.len() && text[word_at].is_whitespace() {
+			word_at += 1;
+		}
+		let word_end = (word_at..text.len())
+			.take_while(|&i| text[i].is_alphanumeric())
+			.last()
+			.map_or(word_at, |i| i + 1);
+		if word_end > word_at {
+			if !text[word_at..word_end]
+				.iter()
+				.any(|ch| ch.is_alphabetic() && !is_prose(*ch))
+			{
+				at = left_end;
+				continue;
+			}
+			let mut close_at = word_end;
+			while close_at < text.len() && text[close_at].is_whitespace() {
+				close_at += 1;
+			}
+			let Some(&close) = text.get(close_at) else {
+				at = left_end;
+				continue;
+			};
+			if !is_frame_mark(close) {
+				at = left_end;
+				continue;
+			}
+			let mut close_end = close_at;
+			while close_end < text.len() && text[close_end] == close {
+				close_end += 1;
+			}
+			return Some((at, close_end));
+		}
+		if word_at == left_end {
+			at = left_end;
+			continue;
+		}
+		let Some(&close) = text.get(word_at) else {
+			at = left_end;
+			continue;
+		};
+		if close != mark || !is_frame_mark(close) || !is_exotic_mark(mark) {
+			at = left_end;
+			continue;
+		}
+		let mut close_end = word_at;
+		while close_end < text.len() && text[close_end] == close {
+			close_end += 1;
+		}
+		return Some((at, close_end));
+	}
+	None
+}
+
+fn strip_framed(line: &str) -> String {
+	strip_with(
+		line,
+		|plain, _, _| framed(plain),
+		|_, start, end| (start, end),
+	)
+}
+
 pub fn strip(block: &str) -> String {
 	let lines: Vec<&str> = block.lines().collect();
 	let mut kept: Vec<String> = Vec::new();
@@ -781,7 +869,7 @@ pub fn strip(block: &str) -> String {
 			break;
 		}
 		let (marker, body) = line.split_at(split);
-		let cleaned = strip_foreign(&strip_spelled(&strip_site(body)));
+		let cleaned = strip_framed(&strip_foreign(&strip_spelled(&strip_site(body))));
 		if cleaned == body {
 			kept.push((*line).into());
 			continue;
@@ -1020,6 +1108,66 @@ mod tests {
 			strip("Read (frewebnovel.com. Mirror.) (The gate opened.)"),
 			"(The gate opened.)"
 		);
+	}
+
+	#[aidoku_test]
+	fn a_framed_two_letter_name_is_read_by_shape() {
+		assert_eq!(
+			strip(
+				"\"Yes, with the Empress and Prince Kasim out of the country, don't you think that now is the # N\u{43E}v\u{435}light # opportune time for an invasion?\""
+			),
+			"\"Yes, with the Empress and Prince Kasim out of the country, don't you think that now is the opportune time for an invasion?\""
+		);
+	}
+
+	#[aidoku_test]
+	fn exotic_marks_before_a_bracket_are_a_credit() {
+		assert_eq!(
+			strip(
+				"At the same time, the man in front of me knelt down, \u{2740} \u{2740} (Don\u{2019}t copy, read here) falling face-first onto the ground. He no longer moved or spoke."
+			),
+			"At the same time, the man in front of me knelt down, falling face-first onto the ground. He no longer moved or spoke."
+		);
+		assert_eq!(
+			strip(
+				"She subtly bargained. I racked my brain trying to think of something I could do for her right now, \u{2740} \u{2740} (Don\u{2019}t copy, read here) but there was nothing."
+			),
+			"She subtly bargained. I racked my brain trying to think of something I could do for her right now, but there was nothing."
+		);
+	}
+
+	#[aidoku_test]
+	fn a_frame_reads_two_different_marks() {
+		assert_eq!(
+			strip("Is it the # N\u{43E}v\u{435}light * end?"),
+			"Is it the end?"
+		);
+	}
+
+	#[aidoku_test]
+	fn an_ascii_frame_around_plain_prose_stays() {
+		assert_eq!(
+			strip("*italic* and **bold** stay"),
+			"*italic* and **bold** stay"
+		);
+		assert_eq!(strip("# Chapter Title # stays"), "# Chapter Title # stays");
+		assert_eq!(
+			strip("190 - The Start of the Festival #1"),
+			"190 - The Start of the Festival #1"
+		);
+		assert_eq!(strip("> Salvation \\(1\\) <"), "> Salvation \\(1\\) <");
+		assert_eq!(
+			strip(
+				"Soon, my talent \u{300A}Calm Thinking\u{300B} was activated and brought back some composure."
+			),
+			"Soon, my talent \u{300A}Calm Thinking\u{300B} was activated and brought back some composure."
+		);
+	}
+
+	#[aidoku_test]
+	fn a_scene_separator_of_two_different_notes_stays() {
+		let separator = "\"\u{266A} \u{266B} \\~\"";
+		assert_eq!(strip(separator), separator);
 	}
 
 	#[aidoku_test]
