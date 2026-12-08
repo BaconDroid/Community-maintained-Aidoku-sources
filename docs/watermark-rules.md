@@ -33,6 +33,9 @@ const MIN_FOREIGN: usize = 3;      // rule 3
 const MAX_SPELL_SPAN: usize = 512; // rule 2: run ceiling
 ```
 
+Rule 4 adds no constant: its threshold is shape (a mixed word or exotic
+marks), not a number.
+
 ## Prose blocks
 
 | Block | Range |
@@ -142,12 +145,12 @@ it keeps.
 
 ---
 
-## The three rules, in order
+## The four rules, in order
 
-**Application order:** URL > spelled credit > foreign word.
+**Application order:** URL > spelled credit > foreign word > frame.
 
 ```
-strip(line) = strip_foreign(strip_spelled(strip_site(line)))
+strip(line) = strip_framed(strip_foreign(strip_spelled(strip_site(line))))
 ```
 
 Every line is cleaned through its body only: nested quote markers and list
@@ -155,7 +158,7 @@ bullets are structure - detached before the rules run and reattached after
 (`- item` and `> > text` keep their markers; a line whose body is only a
 credit goes entirely).
 
-The three rules share four tools; the detail of every step (where it starts,
+The four rules share four tools; the detail of every step (where it starts,
 what it looks for, when it stops) is in each rule below.
 
 | Tool | Role |
@@ -169,8 +172,10 @@ what it looks for, when it stops) is in each rule below.
 
 **Premise.** The pass fires only on a credit's marks: a domain (`x.y`,
 rule 1), a spelled run (rule 2), or letters outside the prose blocks -
-inside the word (rule 3's three readings); marks around a word never
-fire on their own. A line that
+inside the word (rule 3's three readings); rules 1-3 read inside the
+word and never the marks around it. Rule 4 reads exactly that: the frame
+itself - the same mark on both sides of a mixed-script word, or exotic
+marks glued to a lettered bracket (Rule 4 below). A line that
 carries none of these is out of scope and stays: an ASCII notice
 (`stolen from novelbuddy`), a character name (`Punchnoi`), a plain
 phrase. That is the filter working, not a miss. No site or domain name
@@ -418,22 +423,87 @@ Read latest chapters at f\(r\)eewebnov𝒆l Only
 
 ```
 
+### Rule 4: standardized frame
+
+**Premise.** A frame: the same non-alphanumeric mark on both sides of a
+word (`# Nоvеlight #`), or exotic marks glued to a parenthetical credit
+(`* * (Don't copy, read here)`). The framed word must mix scripts (a
+Latin skeleton with styled letters - the site's name shape) or the frame
+marks must sit outside the prose blocks, so an ASCII frame around plain
+prose (`*italic*`, `# Chapter Title #`) stays text: the word is not
+mixed and the mark is prose.
+
+**Threshold.** No constant: shape only - a mixed word (at least one
+letter outside the prose blocks **and** at least one ASCII letter) or an
+exotic mark (non-alphanumeric, outside the prose blocks); for the
+parenthetical reading, at least one exotic mark before `(` and the pair
+must hold a letter.
+
+**Steps.**
+1. **View.** `plain_view()`: the line without escapes or single-letter pairs.
+2. **Find the frame.** *Start*: frame-word reading - every non-alphanumeric
+   non-whitespace char; frame-paren reading - every `(`. *Search*:
+   frame-word - a run of the mark, spaces, one alphanumeric word, spaces,
+   a run of the same mark; the word must be mixed or the mark exotic.
+   Frame-paren - walk left over spaces and exotic marks (stop at the first
+   letter or non-exotic mark), at least one exotic mark, then the matched
+   `)` holding a letter. *Threshold*: mixed word or exotic mark
+   (frame-word); at least one exotic mark and a lettered pair
+   (frame-paren). *Stop*: no word, different closing mark, or a
+   non-mixed word (frame-word); first letter reached with no exotic mark,
+   no `)`, or a pair without a letter (frame-paren) - move to the next
+   mark.
+3. **Base: the frame itself.** The found span *is* the base span
+   (identity): no sentence, no worn marks - the whole frame (marks on
+   both sides, or marks through the closing paren) is the credit.
+4. **Widen: the pair.** `removal_span()` - same as rules 1-3.
+5. **Back to source.** `source_span()` - same as rules 1-3.
+6. **Removal.** `drain` of the span, then `squash()`.
+7. **Pair beside.** same as rules 1-3: the parenthetical that follows a
+   frame-word and holds a letter goes too (`* Nоvеlight * (Continue
+   reading)` leaves nothing behind).
+8. **Loop.** same as rules 1-3.
+
+**Order.** Rule 4 runs last: rules 1-3 keep priority and their
+sentence/marks bases; rule 4 only reads what they left.
+
+**Status.** Implemented on branch `pr/chikari-watermark-rule4`: 46/46
+en.chikari tests (3 new), dev bank 53/53, 240-chapter corpus unchanged
+(0 false positives), 9 real chikari/NovelBuddy lines removed
+surgically; fmt/clippy/package/verify green. Not yet ported to
+en.novelbuddy (byte-identical copy to sync).
+
+**Examples.**
+```
+Yes, ... the # Nоvеlight # opportune time for an invasion?
+  -> Yes, ... the opportune time for an invasion?
+
+knelt down, ❀ ❀ (Don't copy, read here) falling face-first ...
+  -> knelt down, falling face-first ...
+
+*italic* and **bold** stay
+  -> (kept)               (ASCII frame around an ASCII word)
+
+# Chapter Title # stays
+  -> (kept)
+```
+
 ---
 
 ## Standardisation
 
-| Element | Rule 1 (URL) | Rule 2 (spelled) | Rule 3 (foreign) |
-|:--|:--|:--|:--|
-| Threshold | `MIN_SIDE` + `MIN_DOMAIN` | `MIN_LETTERS` + `MIN_SEPARATORS` | shape: ratio / spike / `MIN_FOREIGN` |
-| Base span | whole sentence | marks + letters | sentence (weak spike, or little English around) / marks + letters |
-| Pair widening | `removal_span()` | `removal_span()` | `removal_span()` |
-| Pair reading | `pair_of()` | `pair_of()` | `pair_of()` |
-| Unescaped view | `plain_view()` | `plain_view()` | `plain_view()` |
-| Index mapping | `source_span()` | `source_span()` | `source_span()` |
-| Space join | `squash()` | `squash()` | `squash()` |
-| Pair after removal | yes, if it holds a letter, not past a sentence end | yes, if it holds a letter, not past a sentence end | yes, if it holds a letter, not past a sentence end |
+| Element | Rule 1 (URL) | Rule 2 (spelled) | Rule 3 (foreign) | Rule 4 (frame) |
+|:--|:--|:--|:--|:--|
+| Threshold | `MIN_SIDE` + `MIN_DOMAIN` | `MIN_LETTERS` + `MIN_SEPARATORS` | shape: ratio / spike / `MIN_FOREIGN` | shape: mixed word / exotic marks (no constant) |
+| Base span | whole sentence | marks + letters | sentence (weak spike, or little English around) / marks + letters | the frame itself (identity span) |
+| Pair widening | `removal_span()` | `removal_span()` | `removal_span()` | `removal_span()` |
+| Pair reading | `pair_of()` | `pair_of()` | `pair_of()` | `pair_of()` |
+| Unescaped view | `plain_view()` | `plain_view()` | `plain_view()` | `plain_view()` |
+| Index mapping | `source_span()` | `source_span()` | `source_span()` | `source_span()` |
+| Space join | `squash()` | `squash()` | `squash()` | `squash()` |
+| Pair after removal | yes, if it holds a letter, not past a sentence end | yes, if it holds a letter, not past a sentence end | yes, if it holds a letter, not past a sentence end | yes, if it holds a letter, not past a sentence end |
 
-The three rules share the same reading and removal primitives. The only
+The four rules share the same reading and removal primitives. The only
 difference is the premise (what to find) and the base span (what to remove
 first). The pair is no longer a branch that replaces the span: it widens it,
-in all three rules.
+in all four rules.
