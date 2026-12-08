@@ -751,6 +751,98 @@ fn strip_site(line: &str) -> String {
 	})
 }
 
+fn is_frame_mark(ch: char) -> bool {
+	!ch.is_alphanumeric() && !ch.is_whitespace()
+}
+
+fn is_exotic_mark(ch: char) -> bool {
+	!ch.is_alphanumeric() && !is_prose(ch)
+}
+
+fn framed_word(text: &[char]) -> Option<(usize, usize)> {
+	let mut at = 0;
+	while at < text.len() {
+		let mark = text[at];
+		if !is_frame_mark(mark) {
+			at += 1;
+			continue;
+		}
+		let mut after_run = at;
+		while after_run < text.len() && text[after_run] == mark {
+			after_run += 1;
+		}
+		let mut word_start = after_run;
+		while word_start < text.len() && text[word_start].is_whitespace() {
+			word_start += 1;
+		}
+		let mut word_end = word_start;
+		while word_end < text.len() && text[word_end].is_alphanumeric() {
+			word_end += 1;
+		}
+		if word_end > word_start {
+			let word = &text[word_start..word_end];
+			let foreign = word.iter().any(|ch| ch.is_alphabetic() && !is_prose(*ch));
+			let ascii = word.iter().any(|ch| ch.is_ascii_alphabetic());
+			if foreign && (ascii || is_exotic_mark(mark)) {
+				let mut close_start = word_end;
+				while close_start < text.len() && text[close_start].is_whitespace() {
+					close_start += 1;
+				}
+				let mut close_end = close_start;
+				while close_end < text.len() && text[close_end] == mark {
+					close_end += 1;
+				}
+				if close_end > close_start {
+					return Some((at, close_end));
+				}
+			}
+		}
+		at = after_run.max(at + 1);
+	}
+	None
+}
+
+fn framed_paren(text: &[char]) -> Option<(usize, usize)> {
+	for open in 0..text.len() {
+		if text[open] != '(' {
+			continue;
+		}
+		let mut start = open;
+		let mut marks = 0;
+		let mut scan = open;
+		loop {
+			while scan > 0 && text[scan - 1].is_whitespace() {
+				scan -= 1;
+			}
+			if scan > 0 && is_exotic_mark(text[scan - 1]) {
+				scan -= 1;
+				start = scan;
+				marks += 1;
+			} else {
+				break;
+			}
+		}
+		if marks == 0 {
+			continue;
+		}
+		let Some(close) = scan_close(text, open) else {
+			continue;
+		};
+		if holds_letter(&text[open + 1..close]) {
+			return Some((start, close + 1));
+		}
+	}
+	None
+}
+
+fn strip_framed(line: &str) -> String {
+	strip_with(
+		line,
+		|plain, _, _| framed_word(plain).or_else(|| framed_paren(plain)),
+		|_, start, end| (start, end),
+	)
+}
+
 pub fn strip(block: &str) -> String {
 	let lines: Vec<&str> = block.lines().collect();
 	let mut kept: Vec<String> = Vec::new();
@@ -781,7 +873,7 @@ pub fn strip(block: &str) -> String {
 			break;
 		}
 		let (marker, body) = line.split_at(split);
-		let cleaned = strip_foreign(&strip_spelled(&strip_site(body)));
+		let cleaned = strip_framed(&strip_foreign(&strip_spelled(&strip_site(body))));
 		if cleaned == body {
 			kept.push((*line).into());
 			continue;
@@ -1019,6 +1111,52 @@ mod tests {
 		assert_eq!(
 			strip("Read (frewebnovel.com. Mirror.) (The gate opened.)"),
 			"(The gate opened.)"
+		);
+	}
+
+	#[aidoku_test]
+	fn a_framed_two_letter_name_is_read_by_shape() {
+		assert_eq!(
+			strip(
+				"\"Yes, with the Empress and Prince Kasim out of the country, don't you think that now is the # N\u{43E}v\u{435}light # opportune time for an invasion?\""
+			),
+			"\"Yes, with the Empress and Prince Kasim out of the country, don't you think that now is the opportune time for an invasion?\""
+		);
+	}
+
+	#[aidoku_test]
+	fn exotic_marks_before_a_bracket_are_a_credit() {
+		assert_eq!(
+			strip(
+				"At the same time, the man in front of me knelt down, \u{2740} \u{2740} (Don\u{2019}t copy, read here) falling face-first onto the ground. He no longer moved or spoke."
+			),
+			"At the same time, the man in front of me knelt down, falling face-first onto the ground. He no longer moved or spoke."
+		);
+		assert_eq!(
+			strip(
+				"She subtly bargained. I racked my brain trying to think of something I could do for her right now, \u{2740} \u{2740} (Don\u{2019}t copy, read here) but there was nothing."
+			),
+			"She subtly bargained. I racked my brain trying to think of something I could do for her right now, but there was nothing."
+		);
+	}
+
+	#[aidoku_test]
+	fn an_ascii_frame_around_plain_prose_stays() {
+		assert_eq!(
+			strip("*italic* and **bold** stay"),
+			"*italic* and **bold** stay"
+		);
+		assert_eq!(strip("# Chapter Title # stays"), "# Chapter Title # stays");
+		assert_eq!(
+			strip("190 - The Start of the Festival #1"),
+			"190 - The Start of the Festival #1"
+		);
+		assert_eq!(strip("> Salvation \\(1\\) <"), "> Salvation \\(1\\) <");
+		assert_eq!(
+			strip(
+				"Soon, my talent \u{300A}Calm Thinking\u{300B} was activated and brought back some composure."
+			),
+			"Soon, my talent \u{300A}Calm Thinking\u{300B} was activated and brought back some composure."
 		);
 	}
 
