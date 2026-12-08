@@ -785,10 +785,13 @@ fn framed(text: &[char]) -> Option<(usize, usize)> {
 			.last()
 			.map_or(word_at, |i| i + 1);
 		if word_end > word_at {
-			if !text[word_at..word_end]
+			let word = &text[word_at..word_end];
+			let foreign = word
 				.iter()
-				.any(|ch| ch.is_alphabetic() && !is_prose(*ch))
-			{
+				.filter(|ch| ch.is_alphabetic() && !is_prose(**ch))
+				.count();
+			let ascii = word.iter().filter(|ch| ch.is_ascii_alphabetic()).count();
+			if foreign == 0 || ascii < foreign {
 				at = left_end;
 				continue;
 			}
@@ -1142,6 +1145,14 @@ mod tests {
 			strip("Is it the # N\u{43E}v\u{435}light * end?"),
 			"Is it the end?"
 		);
+	}
+
+	#[aidoku_test]
+	fn a_foreign_dominant_frame_stays() {
+		let busy = "As he walked down the busy street he saw a *\u{0420}e\u{0439}* sign hanging above the shop and wondered what it meant today";
+		assert_eq!(strip(busy), busy);
+		let framed = "As he walked down the busy street he saw a # \u{416}\u{416} # sign hanging above the shop and wondered what it meant today";
+		assert_eq!(strip(framed), framed);
 	}
 
 	#[aidoku_test]
