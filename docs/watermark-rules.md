@@ -442,8 +442,9 @@ of the two marks, otherwise ASCII punctuation around prose
 notes (`♩ ♫`) would be eaten - both are regression tests.
 
 **Threshold.** No constant: shape only - at least one letter outside
-the prose blocks in the framed word, or the same exotic mark on both
-sides without a word.
+the prose blocks in the framed word **and** an ASCII skeleton (ASCII
+letters >= foreign letters, the shape of the site's names), or the same
+exotic mark on both sides without a word.
 
 **Steps.**
 1. **View.** `plain_view()`: the line without escapes or single-letter pairs.
@@ -451,7 +452,8 @@ sides without a word.
    char that is neither a quote nor a pair mark. *Search* - with-word
    shape: a run of the mark, spaces, one alphanumeric word, spaces, a
    mark (which may differ from the first); the word must hold at least
-   one letter outside the prose blocks, otherwise restart after the
+   one letter outside the prose blocks **and** more ASCII letters than
+   foreign ones (the Latin skeleton), otherwise restart after the
    opening mark's run. Without-word shape: at least one space, then the
    **same** exotic mark as the first. *Threshold*: a foreign letter in
    the word; an identical exotic mark for the without-word shape.
@@ -473,20 +475,30 @@ sides without a word.
 sentence/marks bases; rule 4 only reads what they left.
 
 **Status.** Implemented on branch `pr/chikari-watermark-rule4` (single-
-finder revision): 48/48 en.chikari tests (5 new), dev bank 55/55,
-240-chapter corpus unchanged (0 false positives), 9 real
+finder revision + ASCII skeleton): 49/49 en.chikari tests (6 new), dev
+bank 56/56, 240-chapter corpus unchanged (0 false positives), 9 real
 chikari/NovelBuddy lines removed surgically; fmt/clippy/package/verify
-green. Sourcery review (4 comments) addressed in `8b172c1b`: the
-dedicated `scan_close` loop (quadratic) and the parenthetical finder
-(eating prose) are deleted - structural fixes; 2 theoretical residuals
-documented in the replies (`《кофе》`, `*Рeй*`), 0 corpus occurrences.
-Not yet ported to en.novelbuddy (byte-identical copy to sync).
+green. Sourcery review (4 comments) addressed in `8b172c1b` (the
+dedicated `scan_close` loop and the parenthetical finder deleted) and
+`cbba12fe` (the ASCII skeleton closes the foreign-dominant frame class);
+one residual inherited from rule 3 documented above. Byte-identical with
+en.novelbuddy (sha256 `4e5c5f9b`), PRs #65 and #960 updated in
+mirror.
 
-**Known residuals (0 corpus occurrences):** a fully foreign word
-inside exotic quotes (`《кофе》`) or a mixed-script word in ASCII
-emphasis (`*Рeй*`) would match - at >= 3 foreign letters rule 3 takes
-over before rule 4; beyond that, it is the accepted cost of the simple
-"at least one letter outside the prose blocks" condition.
+**Closed by the ASCII skeleton:** foreign-dominant emphasis
+(`*Рeй*`) and a short fully foreign word in an ASCII frame
+(`# ЖЖ #`) inside a busy sentence - rule 3 misses those (its
+English-words guard, and `MIN_FOREIGN` = 3), so rule 4 was eating them
+without the guard; ASCII >= foreign keeps them. Proven A/B, regression
+test `a_foreign_dominant_frame_stays`.
+
+**Residual inherited from rule 3 (0 corpus occurrences):** a fully
+foreign word of >= 3 letters (`кофе`) is always taken by rule 3 before
+rule 4 sees it - `strip("кофе")` returns `""` with no frame at all.
+Standardizing it would mean touching `MIN_FOREIGN` or the ratio, rule 3's
+frozen thresholds (this issue, and their blast radius: the whole
+corpus). Pre-existing behaviour, not introduced by rule 4 - left as
+is.
 
 **Examples.**
 ```
@@ -504,6 +516,9 @@ knelt down, ❁ ❁ (Don't copy, read here) falling face-first ...
 
 "♩ ♫ \~" stays
   -> (kept)               (scene separator: two different notes)
+
+*Рeй* in a busy sentence stays
+  -> (kept)               (foreign-dominant: ASCII skeleton required)
 ```
 
 ---
@@ -512,7 +527,7 @@ knelt down, ❁ ❁ (Don't copy, read here) falling face-first ...
 
 | Element | Rule 1 (URL) | Rule 2 (spelled) | Rule 3 (foreign) | Rule 4 (frame) |
 |:--|:--|:--|:--|:--|
-| Threshold | `MIN_SIDE` + `MIN_DOMAIN` | `MIN_LETTERS` + `MIN_SEPARATORS` | shape: ratio / spike / `MIN_FOREIGN` | shape: foreign letter in the word / identical exotic mark without a word (no constant) |
+| Threshold | `MIN_SIDE` + `MIN_DOMAIN` | `MIN_LETTERS` + `MIN_SEPARATORS` | shape: ratio / spike / `MIN_FOREIGN` | shape: foreign letter + ASCII skeleton in the word / identical exotic mark without a word (no constant) |
 | Base span | whole sentence | marks + letters | sentence (weak spike, or little English around) / marks + letters | the frame itself (identity span) |
 | Pair widening | `removal_span()` | `removal_span()` | `removal_span()` | `removal_span()` |
 | Pair reading | `pair_of()` | `pair_of()` | `pair_of()` | `pair_of()` |
