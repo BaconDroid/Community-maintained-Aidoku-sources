@@ -31,6 +31,7 @@ const MIN_SIDE: usize = 3;         // rule 1: y, and minimum letters in the doma
 const MIN_DOMAIN: usize = 6;       // rule 1: whole token before the dot
 const MIN_FOREIGN: usize = 3;      // rule 3
 const MAX_SPELL_SPAN: usize = 512; // rule 2: run ceiling
+const MAX_EXT: usize = 8;             // rule 1: host extension ceiling
 ```
 
 Rule 4 adds no numeric threshold: its condition is shape (a mixed word
@@ -191,9 +192,12 @@ back to the space or another dot, made of alphanumeric characters, `-`,
 `\` and `/`.
 
 **Threshold.** `MIN_DOMAIN` (6) token characters including `MIN_SIDE` (3)
-letters; `MIN_SIDE` (3) characters for `y`; the first character after the dot
-must be lowercase. The length drops `Rain.exe`; the character check drops
-ellipsis prose (`I...don't...hmm`).
+letters; `MIN_SIDE` (3) characters for `y`, at most `MAX_EXT` (8); the first
+character after the dot must be lowercase. The length drops `Rain.exe`; the
+character check drops ellipsis prose (`I...don't...hmm`); the `y` ceiling
+drops a prose period glued to a long styled credit
+(`before\.𝕔𝕣𝕖𝕕𝕚𝕥` is not a host, so the sentence stays), and a markdown
+link destination (`](` before the token) is structure, not a credit.
 
 **Steps.**
 1. **View.** `first_site` reads its own view of the line: markdown escapes dropped and
@@ -207,9 +211,15 @@ ellipsis prose (`I...don't...hmm`).
    all alphanumeric/`-`/`\`/`/` (the hyphen counts: `novel-fire` is 10); a leading `://` scheme is skipped for the token read
    (`https://freweovel.com` reads `freweovel.com`), while the span still starts at the token start; after the
    dot, the first letter must be lowercase, then `y` = at least `MIN_SIDE` (3)
-   alphanumeric characters - except a two-character `y` directly before a path
-   (`freweovel.co/chapter-1` is a credit, `focusboost.sh:` is a file). A quote or angle mark wrapping the name is a token boundary too, not part of the host: `Visit "frewebnovel.com"` and `See <<frewebnovel.com>>` both read the label as `frewebnovel`. In the source, a raw `(` right after the dot rejects that candidate - the pair owns those letters - and the next dot is tried, so a later host still reads (`prefix.(hello) ... frewebnovel.com` finds the site); an escaped paren passes (the obfuscation family, `novel\.\(c\)om`). *Stops*: at a space, a dot, or a wrapping quote/angle for `x`; if `x` or `y`
-   is too short or the token holds a forbidden character, the next dot is
+   and at most `MAX_EXT` (8) alphanumeric characters - except a two-character
+   `y` directly before a path
+   (`freweovel.co/chapter-1` is a credit, `focusboost.sh:` is a file). A
+   markdown link destination is skipped whole: `](` before the token,
+   adjacent or reached across the token walk, means the URL is structure
+   (`[guild notice](https://example.com)` keeps its sentence), so a credit
+   that exists only as a destination is not taken by this rule. A quote or angle mark wrapping the name is a token boundary too, not part of the host: `Visit "frewebnovel.com"` and `See <<frewebnovel.com>>` both read the label as `frewebnovel`. In the source, a raw `(` right after the dot rejects that candidate - the pair owns those letters - and the next dot is tried, so a later host still reads (`prefix.(hello) ... frewebnovel.com` finds the site); an escaped paren passes (the obfuscation family, `novel\.\(c\)om`). *Stops*: at a space, a dot, or a wrapping quote/angle for `x`; if `x` or `y`
+   is too short, `y` runs past `MAX_EXT`, or the token holds a forbidden
+   character, the next dot is
    tried. *Success*: the span starts at the first char of the token and ends
    just after the last character of the site.
 3. **Base: the sentence.** *Starts*: the beginning of the site. *Looks for*:
@@ -249,7 +259,11 @@ ellipsis prose (`I...don't...hmm`).
    non-whitespace char is a `PAIRS` opener whose pair holds a letter -> its
    pair leaves too; a letterless pair is text and stays.
    *Exception*: if the removal consumed a sentence end that closes (a
-   space follows it), the pair belongs to the next sentence and stays.
+   space follows it), the pair belongs to the next sentence and stays; and
+   if the span already widened into a pair at step 4, that pair went with
+   the removal, so the follow-up pair belongs to the next token
+   (`(again)` after `(Official version)` stays). Both exceptions live in
+   the shared `strip_with`, so rules 1-4 read them the same way.
 8. **Loop.** Back to step 1 with the line already reduced; every occurrence
    found is removed.
 
@@ -270,8 +284,14 @@ See <<frewebnovel.com>> for more.
 Rain\.exe
   -> (kept)               (MIN_DOMAIN: `Rain` is 4)
 
-Is this what mana looks like inside the soul\? I…don’t…\.hmm\.
-  -> (kept)               (the `…` (U+2026) token fails the whitelist)
+Is this what mana looks like inside the soul\? I...don't...\.hmm\.
+  -> (kept)               (the `...` (U+2026) token fails the whitelist)
+
+The rumbling sounded different from before\.𝕔𝕣𝕖𝕕𝕚𝕥𝕔𝕣𝕖𝕕𝕚𝕥
+  -> "The rumbling sounded different from before\."   (y > MAX_EXT)
+
+She checked the [guild notice](https://example.com) before leaving.
+  -> (kept)               (link destination is structure)
 
 ```
 
@@ -332,7 +352,11 @@ separators.
    non-whitespace char is a `PAIRS` opener whose pair holds a letter -> its
    pair leaves too; a letterless pair is text and stays.
    *Exception*: if the removal consumed a sentence end that closes (a
-   space follows it), the pair belongs to the next sentence and stays.
+   space follows it), the pair belongs to the next sentence and stays; and
+   if the span already widened into a pair at step 4, that pair went with
+   the removal, so the follow-up pair belongs to the next token
+   (`(again)` after `(Official version)` stays). Both exceptions live in
+   the shared `strip_with`, so rules 1-4 read them the same way.
 8. **Loop.** Back to step 1 with the line already reduced; every spelled word
    found is removed.
 
@@ -403,7 +427,11 @@ word, a period-less credit fragment does not.
    non-whitespace char is a `PAIRS` opener whose pair holds a letter -> its
    pair leaves too; a letterless pair is text and stays.
    *Exception*: if the removal consumed a sentence end that closes (a
-   space follows it), the pair belongs to the next sentence and stays.
+   space follows it), the pair belongs to the next sentence and stays; and
+   if the span already widened into a pair at step 4, that pair went with
+   the removal, so the follow-up pair belongs to the next token
+   (`(again)` after `(Official version)` stays). Both exceptions live in
+   the shared `strip_with`, so rules 1-4 read them the same way.
 8. **Loop.** Back to step 1 with the line already reduced; every foreign word
    found is removed.
 
@@ -484,23 +512,33 @@ or the same exotic mark on both sides without a word.
 read once: a frame whose left mark *is* the prefix (`* Nоvеlight * The
 gate opened.`) is read there, and the prefix leaves with the span that
 consumed it - a bullet standing outside the frame stays (`* Some prose
-* Nоvеlight * more` keeps its bullet).
+* Nоvеlight * more` keeps its bullet). When another pass already edited
+the body, the joined line is checked for a frame once instead: the
+chain leaves the body frame-free, so any frame found there uses the
+prefix (`* Nоvеlight * The gate opened. Read frewebnovel.com now.` ->
+`The gate opened.`), and the check stops at the frame - unrelated list
+or quote markers are not reinterpreted.
 
 **Order.** Rule 4 runs last: rules 1-3 keep priority and their
 sentence/marks bases; rule 4 only reads what they left.
 
 **Status.** Implemented on branch `pr/chikari-watermark-rule4`, both
-sources in PR #65: 51/51 en.chikari tests (8 new), dev bank 58/58,
+sources in PR #65: 55/55 en.chikari tests (12 new), dev bank 62/62,
 240-chapter corpus unchanged (0 false positives, 0 misses), 9 real
 chikari/NovelBuddy lines removed surgically; fmt/clippy wasm32
 `-D warnings`/package/verify green on en.chikari **and** en.novelbuddy,
-whose `watermark.rs` ships byte-identical (sha256 `900642549467af98`).
+whose `watermark.rs` ships byte-identical (sha256 `bfebdcc51b9f`).
 Sourcery review (4 comments) addressed in `8b172c1b` and `cbba12fe`.
-CodeRabbit review (3 comments) answered in `70b30e5b`/`0d1cc040`: the
+CodeRabbit round 1 (3 comments) answered in `70b30e5b`/`0d1cc040`: the
 extended-Latin foreign-count carve-out was replaced by the sentence-mark
 premise above, the enclosing-paren widening was rejected as shared
 rules 1-3 behaviour (finding withdrawn), and the line-prefix miss was
-closed by the raw-line retry. Upstream PR #960 is not touched (stays on
+closed by the raw-line retry. CodeRabbit round 2 (4 comments) answered
+in `8e65bab4`: `MAX_EXT` bounds the host extension so a glued credit's
+sentence stays, the pair-beside step is skipped when the span already
+widened into a pair, a markdown link destination is no longer read as a
+site, and the detached prefix is re-checked for a frame after another
+pass edits the body. Upstream PR #960 is not touched (stays on
 `9ebf002d`).
 
 **Closed by the ASCII skeleton:** foreign-dominant emphasis
@@ -551,6 +589,11 @@ He asked, Kiều, before leaving.
   -> The gate opened.     (the prefix is the frame's left mark)
 ```
 
+**Residual (0 corpus occurrences):** a prose period glued to a styled credit
+of at most `MAX_EXT` (8) letters after the dot still reads as a host and
+takes its sentence; a credit that exists only inside a link destination is
+left to rules 2-3 (the visible-text form is still taken here).
+
 ---
 
 ## Standardisation
@@ -564,7 +607,7 @@ He asked, Kiều, before leaving.
 | Unescaped view | `plain_view()` | `plain_view()` | `plain_view()` | `plain_view()` |
 | Index mapping | `source_span()` | `source_span()` | `source_span()` | `source_span()` |
 | Space join | `squash()` | `squash()` | `squash()` | `squash()` |
-| Pair after removal | yes, if it holds a letter, not past a sentence end | yes, if it holds a letter, not past a sentence end | yes, if it holds a letter, not past a sentence end | yes, if it holds a letter, not past a sentence end |
+| Pair after removal | yes, if it holds a letter, not past a sentence end, not when the span widened into a pair | yes, if it holds a letter, not past a sentence end, not when the span widened into a pair | yes, if it holds a letter, not past a sentence end, not when the span widened into a pair | yes, if it holds a letter, not past a sentence end, not when the span widened into a pair |
 
 The four rules share the same reading and removal primitives. The only
 difference is the premise (what to find) and the base span (what to remove
