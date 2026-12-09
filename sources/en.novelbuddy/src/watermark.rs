@@ -644,14 +644,18 @@ pub fn first_site(plain: &[char], map: &[usize], source: &[char]) -> Option<(usi
 		let mut linked = plain[start..end].windows(2).any(|pair| pair == [']', '(']);
 		if !linked {
 			let mut probe = start;
+			let mut depth = 0;
 			while probe > 0 {
 				let prev = plain[probe - 1];
 				if prev == ')' {
-					break;
-				}
-				if prev == '(' {
-					linked = probe >= 2 && plain[probe - 2] == ']';
-					break;
+					depth += 1;
+				} else if prev == '(' {
+					if depth > 0 {
+						depth -= 1;
+					} else {
+						linked = probe >= 2 && plain[probe - 2] == ']';
+						break;
+					}
 				}
 				probe -= 1;
 			}
@@ -812,9 +816,10 @@ fn glued_credit(plain: &[char], map: &[usize], source: &[char], start: usize, en
 	let src_start = map.get(start).copied().unwrap_or(source.len());
 	let src_dot = map.get(dot).copied().unwrap_or(source.len());
 	let mut domain_src = &source[src_start..src_dot];
-	if domain_src.last() == Some(&'\\') {
-		domain_src = &domain_src[..domain_src.len() - 1];
+	if domain_src.last() != Some(&'\\') {
+		return false;
 	}
+	domain_src = &domain_src[..domain_src.len() - 1];
 	if domain_src.iter().any(|ch| matches!(ch, '\\' | '(' | ')')) {
 		return false;
 	}
@@ -1342,6 +1347,11 @@ mod tests {
 	}
 
 	#[aidoku_test]
+	fn a_raw_dot_address_takes_its_sentence() {
+		assert_eq!(strip("Read freewebnovel.\u{1D4EC}\u{1D4F8}\u{1D4F6}"), "");
+	}
+
+	#[aidoku_test]
 	fn a_link_destination_keeps_its_sentence_whatever_the_candidate() {
 		let www = "She checked the [guild notice](https://www.example.com) before leaving.";
 		assert_eq!(strip(www), www);
@@ -1350,6 +1360,12 @@ mod tests {
 		assert_eq!(strip(path), path);
 		let bare = "See example.com for more.";
 		assert_eq!(strip(bare), "");
+	}
+
+	#[aidoku_test]
+	fn a_destination_with_parens_inside_keeps_its_sentence() {
+		let inner = "She checked [notice](https://example.com/(folder)/subdomain.example.com) before leaving.";
+		assert_eq!(strip(inner), inner);
 	}
 
 	#[aidoku_test]
