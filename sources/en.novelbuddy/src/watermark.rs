@@ -23,6 +23,7 @@ const MIN_DOMAIN: usize = 6;
 
 const MIN_FOREIGN: usize = 3;
 const MAX_SPELL_SPAN: usize = 512;
+const MAX_EXT: usize = 8;
 
 fn pair_close(open: char) -> Option<char> {
 	PAIRS.iter().find(|pair| pair.0 == open).map(|pair| pair.1)
@@ -546,8 +547,10 @@ fn strip_with(
 		let Some((start, end)) = find(&plain, &map, &text) else {
 			break;
 		};
-		let (from, to) = removal_span(&plain, start, end, base(&plain, start, end));
-		let (from, to) = source_span(&text, &map, from, to);
+		let base_span = base(&plain, start, end);
+		let span = removal_span(&plain, start, end, base_span);
+		let pair_taken = span != base_span;
+		let (from, to) = source_span(&text, &map, span.0, span.1);
 		if to <= from {
 			break;
 		}
@@ -558,7 +561,7 @@ fn strip_with(
 			|| is_sentence_end(text[to - 1]);
 		text.drain(from..to);
 		let resume = squash(&mut text, from);
-		if consumed_end {
+		if consumed_end || pair_taken {
 			continue;
 		}
 		let Some(open) = (resume..text.len()).find(|&at| !text[at].is_whitespace()) else {
@@ -635,6 +638,16 @@ pub fn first_site(plain: &[char], map: &[usize], source: &[char]) -> Option<(usi
 		}
 		let start = kept[v_start];
 		let end = kept[v_end - 1] + 1;
+		let mut back = start;
+		while back > 0 && plain[back - 1].is_whitespace() {
+			back -= 1;
+		}
+		let linked = (back >= 2 && plain[back - 1] == '(' && plain[back - 2] == ']')
+			|| plain[start..end].windows(2).any(|pair| pair == [']', '(']);
+		if linked {
+			search_from = v_dot + 1;
+			continue;
+		}
 		return Some((start, end));
 	}
 	None
@@ -690,6 +703,9 @@ fn dot_site(view: &[char], dot: usize) -> Option<(usize, usize, usize)> {
 	}
 	let y_len = end - first_at;
 	if y_len < MIN_SIDE && !(y_len == 2 && view.get(end) == Some(&'/')) {
+		return None;
+	}
+	if y_len > MAX_EXT {
 		return None;
 	}
 	Some((start, dot, end))
@@ -896,6 +912,14 @@ pub fn strip(block: &str) -> String {
 			}
 			marker = "";
 			cleaned = raw;
+		} else if !marker.is_empty() {
+			let mut joined = String::from(marker);
+			joined.push_str(&cleaned);
+			let framed = strip_framed(&joined);
+			if framed != joined {
+				marker = "";
+				cleaned = framed;
+			}
 		}
 		let mut cleaned = String::from(cleaned.trim());
 		if cleaned.is_empty() {
@@ -1212,6 +1236,39 @@ mod tests {
 		assert_eq!(
 			strip("* N\u{43E}v\u{435}light * The gate opened."),
 			"The gate opened."
+		);
+	}
+
+	#[aidoku_test]
+	fn a_frame_is_read_even_when_another_pass_edited_the_body() {
+		assert_eq!(
+			strip("* N\u{43E}v\u{435}light * The gate opened. Read frewebnovel.com now."),
+			"The gate opened."
+		);
+	}
+
+	#[aidoku_test]
+	fn a_second_parenthesis_after_a_framed_credit_stays() {
+		assert_eq!(
+			strip("She read # N\u{43E}v\u{435}light # (Official version) (again) before bed."),
+			"She read (again) before bed."
+		);
+	}
+
+	#[aidoku_test]
+	fn a_markdown_link_keeps_its_sentence() {
+		let line = "She checked the [guild notice](https://example.com) before leaving.";
+		assert_eq!(strip(line), line);
+	}
+
+	#[aidoku_test]
+	fn a_glued_styled_credit_after_a_period_keeps_the_sentence() {
+		assert_eq!(
+			strip(
+				"The rumbling sounded different from before\\.\
+				 \u{1D65B}\u{1D45F}\u{1D452}\u{1D638}\u{1D5EF}\u{1D62F}\u{1D5FC}\u{1D603}\u{1D484}\u{1D490}"
+			),
+			"The rumbling sounded different from before\\."
 		);
 	}
 
