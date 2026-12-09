@@ -764,6 +764,18 @@ fn is_exotic_mark(ch: char) -> bool {
 	!ch.is_alphanumeric() && !is_prose(ch)
 }
 
+fn is_latin_ext(ch: char) -> bool {
+	matches!(
+		ch as u32,
+		0x0100..=0x02FF
+			| 0x1E00..=0x1EFF
+			| 0x2C60..=0x2C7F
+			| 0xA720..=0xA7FF
+			| 0xAB30..=0xAB6F
+			| 0xFB00..=0xFB06
+	)
+}
+
 fn framed(text: &[char]) -> Option<(usize, usize)> {
 	let mut at = 0;
 	while at < text.len() {
@@ -788,7 +800,7 @@ fn framed(text: &[char]) -> Option<(usize, usize)> {
 			let word = &text[word_at..word_end];
 			let foreign = word
 				.iter()
-				.filter(|ch| ch.is_alphabetic() && !is_prose(**ch))
+				.filter(|ch| ch.is_alphabetic() && !is_prose(**ch) && !is_latin_ext(**ch))
 				.count();
 			let ascii = word.iter().filter(|ch| ch.is_ascii_alphabetic()).count();
 			if foreign == 0 || ascii < foreign {
@@ -872,10 +884,16 @@ pub fn strip(block: &str) -> String {
 			break;
 		}
 		let (marker, body) = line.split_at(split);
-		let cleaned = strip_framed(&strip_foreign(&strip_spelled(&strip_site(body))));
+		let mut marker = marker;
+		let mut cleaned = strip_framed(&strip_foreign(&strip_spelled(&strip_site(body))));
 		if cleaned == body {
-			kept.push((*line).into());
-			continue;
+			let raw = strip_framed(&strip_foreign(&strip_spelled(&strip_site(line))));
+			if raw == *line {
+				kept.push((*line).into());
+				continue;
+			}
+			marker = "";
+			cleaned = raw;
 		}
 		let mut cleaned = String::from(cleaned.trim());
 		if cleaned.is_empty() {
@@ -1179,6 +1197,20 @@ mod tests {
 	fn a_scene_separator_of_two_different_notes_stays() {
 		let separator = "\"\u{266A} \u{266B} \\~\"";
 		assert_eq!(strip(separator), separator);
+	}
+
+	#[aidoku_test]
+	fn a_diacritic_name_in_prose_does_not_frame() {
+		let line = "He asked, Ki\u{1EC1}u, before leaving.";
+		assert_eq!(strip(line), line);
+	}
+
+	#[aidoku_test]
+	fn a_frame_whose_left_mark_is_the_line_prefix_is_read() {
+		assert_eq!(
+			strip("* N\u{43E}v\u{435}light * The gate opened."),
+			"The gate opened."
+		);
 	}
 
 	#[aidoku_test]
