@@ -33,8 +33,10 @@ const MIN_FOREIGN: usize = 3;      // rule 3
 const MAX_SPELL_SPAN: usize = 512; // rule 2: run ceiling
 ```
 
-Rule 4 adds no constant: its threshold is shape (a mixed word or exotic
-marks), not a number.
+Rule 4 adds no numeric threshold: its condition is shape (a mixed word
+or exotic marks), not a number. It does add one mark group beside the
+existing `SENTENCE_ENDS`: `SENTENCE_MIDS` (`, : ;`) - the marks a
+sentence owns and a watermark frame never uses.
 
 ## Prose blocks
 
@@ -429,8 +431,12 @@ Read latest chapters at f\(r\)eewebnov𝒆l Only
 **Premise.** A frame, two shapes:
 - **with a word**: two non-alphanumeric marks bracket a word - the
   marks **may differ** (`# Nоvеlight #`, `* Nоvеlight *`), but never a
-  quote or a pair: quotes and pairs belong to `QUOTES`/`PAIRS`. The
-  word must hold **at least one letter outside the prose blocks**;
+  quote or a pair (quotes and pairs belong to `QUOTES`/`PAIRS`) and
+  never a mark the sentence owns: `SENTENCE_ENDS` or `SENTENCE_MIDS`
+  (`, : ;`) - a frame closed by sentence punctuation is prose
+  structure, a name in apposition (`He asked, Kiều, before leaving.`
+  keeps the name), never a watermark. The word must hold **at least
+  one letter outside the prose blocks**;
 - **without a word**: the **same** exotic mark (outside the prose
   blocks) on both sides with only whitespace between them
   (`❁ ❁ (Don't copy, read here)` - the nameless credit of 190.1).
@@ -441,10 +447,11 @@ of the two marks, otherwise ASCII punctuation around prose
 (`Your Contribution: <>`) and a scene separator of two different music
 notes (`♩ ♫`) would be eaten - both are regression tests.
 
-**Threshold.** No constant: shape only - at least one letter outside
-the prose blocks in the framed word **and** an ASCII skeleton (ASCII
-letters >= foreign letters, the shape of the site's names), or the same
-exotic mark on both sides without a word.
+**Threshold.** No numeric constant: shape only - at least one letter
+outside the prose blocks in the framed word **and** an ASCII skeleton
+(ASCII letters >= foreign letters, the shape of the site's names) **and**
+frame marks that are not sentence marks (`SENTENCE_ENDS`/`SENTENCE_MIDS`),
+or the same exotic mark on both sides without a word.
 
 **Steps.**
 1. **View.** `plain_view()`: the line without escapes or single-letter pairs.
@@ -458,8 +465,9 @@ exotic mark on both sides without a word.
    **same** exotic mark as the first. *Threshold*: a foreign letter in
    the word; an identical exotic mark for the without-word shape.
    *Stop*: word without a foreign letter, no closing mark, a closing
-   mark that is not exotic or not identical (without-word shape) -
-   restart after the run.
+   mark that is not exotic, a mark on either side that is a sentence
+   mark (`SENTENCE_ENDS`/`SENTENCE_MIDS`), or not identical
+   (without-word shape) - restart after the run.
 3. **Base: the frame itself.** The found span *is* the base span
    (identity): no sentence, no worn marks.
 4. **Widen: the pair.** `removal_span()` - same as rules 1-3: it is
@@ -471,19 +479,29 @@ exotic mark on both sides without a word.
 7. **Pair beside.** same as rules 1-3.
 8. **Loop.** same as rules 1-3.
 
+**Line prefix.** The chain runs on the body after the line prefix
+(`>`, list bullet) is detached. When it finds nothing, the raw line is
+read once: a frame whose left mark *is* the prefix (`* Nоvеlight * The
+gate opened.`) is read there, and the prefix leaves with the span that
+consumed it - a bullet standing outside the frame stays (`* Some prose
+* Nоvеlight * more` keeps its bullet).
+
 **Order.** Rule 4 runs last: rules 1-3 keep priority and their
 sentence/marks bases; rule 4 only reads what they left.
 
-**Status.** Implemented on branch `pr/chikari-watermark-rule4` (single-
-finder revision + ASCII skeleton): 49/49 en.chikari tests (6 new), dev
-bank 56/56, 240-chapter corpus unchanged (0 false positives), 9 real
-chikari/NovelBuddy lines removed surgically; fmt/clippy/package/verify
-green. Sourcery review (4 comments) addressed in `8b172c1b` (the
-dedicated `scan_close` loop and the parenthetical finder deleted) and
-`cbba12fe` (the ASCII skeleton closes the foreign-dominant frame class);
-one residual inherited from rule 3 documented above. Byte-identical with
-en.novelbuddy (sha256 `4e5c5f9b`), PRs #65 and #960 updated in
-mirror.
+**Status.** Implemented on branch `pr/chikari-watermark-rule4`, both
+sources in PR #65: 51/51 en.chikari tests (8 new), dev bank 58/58,
+240-chapter corpus unchanged (0 false positives, 0 misses), 9 real
+chikari/NovelBuddy lines removed surgically; fmt/clippy wasm32
+`-D warnings`/package/verify green on en.chikari **and** en.novelbuddy,
+whose `watermark.rs` ships byte-identical (sha256 `900642549467af98`).
+Sourcery review (4 comments) addressed in `8b172c1b` and `cbba12fe`.
+CodeRabbit review (3 comments) answered in `70b30e5b`/`0d1cc040`: the
+extended-Latin foreign-count carve-out was replaced by the sentence-mark
+premise above, the enclosing-paren widening was rejected as shared
+rules 1-3 behaviour (finding withdrawn), and the line-prefix miss was
+closed by the raw-line retry. Upstream PR #960 is not touched (stays on
+`9ebf002d`).
 
 **Closed by the ASCII skeleton:** foreign-dominant emphasis
 (`*Рeй*`) and a short fully foreign word in an ASCII frame
@@ -499,6 +517,12 @@ Standardizing it would mean touching `MIN_FOREIGN` or the ratio, rule 3's
 frozen thresholds (this issue, and their blast radius: the whole
 corpus). Pre-existing behaviour, not introduced by rule 4 - left as
 is.
+
+**Residual (0 corpus occurrences):** a name with Latin-extension letters
+framed by non-sentence marks (`* Kiều *`, `- Kiều -`) is still taken -
+the ASCII skeleton passes (3 ASCII letters >= 1 foreign). Corpus check:
+the Latin-extension letters occur on 26 lines, all inside watermark
+tokens (credits and garbles), never in a prose name.
 
 **Examples.**
 ```
@@ -519,6 +543,12 @@ knelt down, ❁ ❁ (Don't copy, read here) falling face-first ...
 
 *Рeй* in a busy sentence stays
   -> (kept)               (foreign-dominant: ASCII skeleton required)
+
+He asked, Kiều, before leaving.
+  -> (kept)               (sentence marks never frame)
+
+* Nоvеlight * The gate opened.
+  -> The gate opened.     (the prefix is the frame's left mark)
 ```
 
 ---
@@ -527,7 +557,7 @@ knelt down, ❁ ❁ (Don't copy, read here) falling face-first ...
 
 | Element | Rule 1 (URL) | Rule 2 (spelled) | Rule 3 (foreign) | Rule 4 (frame) |
 |:--|:--|:--|:--|:--|
-| Threshold | `MIN_SIDE` + `MIN_DOMAIN` | `MIN_LETTERS` + `MIN_SEPARATORS` | shape: ratio / spike / `MIN_FOREIGN` | shape: foreign letter + ASCII skeleton in the word / identical exotic mark without a word (no constant) |
+| Threshold | `MIN_SIDE` + `MIN_DOMAIN` | `MIN_LETTERS` + `MIN_SEPARATORS` | shape: ratio / spike / `MIN_FOREIGN` | shape: foreign letter + ASCII skeleton in the word, frame marks outside `SENTENCE_ENDS`/`SENTENCE_MIDS` / identical exotic mark without a word (no numeric constant) |
 | Base span | whole sentence | marks + letters | sentence (weak spike, or little English around) / marks + letters | the frame itself (identity span) |
 | Pair widening | `removal_span()` | `removal_span()` | `removal_span()` | `removal_span()` |
 | Pair reading | `pair_of()` | `pair_of()` | `pair_of()` | `pair_of()` |
