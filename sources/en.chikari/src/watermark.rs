@@ -48,6 +48,16 @@ fn is_sentence_end(ch: char) -> bool {
 	SENTENCE_ENDS.contains(&ch)
 }
 
+const SENTENCE_MIDS: &[char] = &[',', ':', ';'];
+
+fn is_sentence_mid(ch: char) -> bool {
+	SENTENCE_MIDS.contains(&ch)
+}
+
+fn is_sentence_mark(ch: char) -> bool {
+	is_sentence_end(ch) || is_sentence_mid(ch)
+}
+
 const QUOTES: &[(char, char)] = &[
 	('"', '"'),
 	('\'', '\''),
@@ -764,18 +774,6 @@ fn is_exotic_mark(ch: char) -> bool {
 	!ch.is_alphanumeric() && !is_prose(ch)
 }
 
-fn is_latin_ext(ch: char) -> bool {
-	matches!(
-		ch as u32,
-		0x0100..=0x02FF
-			| 0x1E00..=0x1EFF
-			| 0x2C60..=0x2C7F
-			| 0xA720..=0xA7FF
-			| 0xAB30..=0xAB6F
-			| 0xFB00..=0xFB06
-	)
-}
-
 fn framed(text: &[char]) -> Option<(usize, usize)> {
 	let mut at = 0;
 	while at < text.len() {
@@ -800,7 +798,7 @@ fn framed(text: &[char]) -> Option<(usize, usize)> {
 			let word = &text[word_at..word_end];
 			let foreign = word
 				.iter()
-				.filter(|ch| ch.is_alphabetic() && !is_prose(**ch) && !is_latin_ext(**ch))
+				.filter(|ch| ch.is_alphabetic() && !is_prose(**ch))
 				.count();
 			let ascii = word.iter().filter(|ch| ch.is_ascii_alphabetic()).count();
 			if foreign == 0 || ascii < foreign {
@@ -816,6 +814,10 @@ fn framed(text: &[char]) -> Option<(usize, usize)> {
 				continue;
 			};
 			if !is_frame_mark(close) {
+				at = left_end;
+				continue;
+			}
+			if is_sentence_mark(mark) || is_sentence_mark(close) {
 				at = left_end;
 				continue;
 			}
