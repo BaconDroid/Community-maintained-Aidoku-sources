@@ -36,8 +36,13 @@ const MAX_EXT: usize = 8;             // rule 1: host extension ceiling
 
 Rule 4 adds no numeric threshold: its condition is shape (a mixed word
 or exotic marks), not a number. It does add one mark group beside the
-existing `SENTENCE_ENDS`: `SENTENCE_MIDS` (`, : ;`) - the marks a
-sentence owns and a watermark frame never uses.
+existing `SENTENCE_ENDS`: `SENTENCE_MIDS` - the marks a sentence owns
+and a watermark frame never uses. Its members come from the same
+prose-block enumeration that built `PAIRS` and `QUOTES`: every mark of
+the four blocks that neither opens nor closes a sentence but continues
+one - `, : ;`, the dashes (`-` U+002D, U+2010 to U+2015) and the
+middle dot (`-` U+00B7). A name in apposition sits between them
+(`- Kiều -`, `- Kiều -`, `- Kiều -`); a watermark frame never does.
 
 ## Prose blocks
 
@@ -109,8 +114,9 @@ normal prose is excluded.
 
 **Excluded (60):** the inverted marks (`!` U+00A1, `?` U+00BF) open a
 sentence; the leaders (`..` U+2024, `...` U+2026, `-` U+2025) extend one; the
-comma, colon and semicolon continue one; the signs (`#` `%` `&` `*` `/` `@`
-`\` `§` `¶` `-`) appear anywhere; the primes (`'` `''` `'''`) appear
+comma, colon and semicolon - with the dashes and the middle dot, the
+`SENTENCE_MIDS` group - continue one; the signs (`#` `%` `&` `*` `/` `@`
+`\` `§` `¶`) appear anywhere; the primes (`'` `''` `'''`) appear
 mid-sentence.
 
 **End condition.** A marker only closes a sentence when a space follows it.
@@ -159,7 +165,11 @@ strip(line) = strip_framed(strip_foreign(strip_spelled(strip_site(line))))
 Every line is cleaned through its body only: nested quote markers and list
 bullets are structure - detached before the rules run and reattached after
 (`- item` and `> > text` keep their markers; a line whose body is only a
-credit goes entirely).
+credit goes entirely). A changed line whose trimmed body holds no
+alphanumeric character is the prefix's husk - the frame took the content
+and only a marker survives - so the line goes entirely instead of
+re-emitting the bare marker (`> * Read frewebnovel.com now. Nоvеl *`
+leaves nothing, not a lone `>`).
 
 The four rules share four tools; the detail of every step (where it starts,
 what it looks for, when it stops) is in each rule below.
@@ -197,7 +207,12 @@ character after the dot must be lowercase. The length drops `Rain.exe`; the
 character check drops ellipsis prose (`I...don't...hmm`); the `y` ceiling
 drops a prose period glued to a long styled credit
 (`before\.𝕔𝕣𝕖𝕕𝕚𝕥` is not a host, so the sentence stays), and a markdown
-link destination (`](` before the token) is structure, not a credit.
+link destination is structure, not a credit: the scan walks left from the
+candidate to the nearest `)` or `(` and skips it when that `(` is the
+destination's (`](` before it) - the region, not the candidate span, so
+every candidate inside one destination reads the same way
+(`www.example.com` after a failed `www.`, a path dot after
+`example.com`).
 
 **Steps.**
 1. **View.** `first_site` reads its own view of the line: markdown escapes dropped and
@@ -214,10 +229,14 @@ link destination (`](` before the token) is structure, not a credit.
    and at most `MAX_EXT` (8) alphanumeric characters - except a two-character
    `y` directly before a path
    (`freweovel.co/chapter-1` is a credit, `focusboost.sh:` is a file). A
-   markdown link destination is skipped whole: `](` before the token,
-   adjacent or reached across the token walk, means the URL is structure
-   (`[guild notice](https://example.com)` keeps its sentence), so a credit
-   that exists only as a destination is not taken by this rule. A quote or angle mark wrapping the name is a token boundary too, not part of the host: `Visit "frewebnovel.com"` and `See <<frewebnovel.com>>` both read the label as `frewebnovel`. In the source, a raw `(` right after the dot rejects that candidate - the pair owns those letters - and the next dot is tried, so a later host still reads (`prefix.(hello) ... frewebnovel.com` finds the site); an escaped paren passes (the obfuscation family, `novel\.\(c\)om`). *Stops*: at a space, a dot, or a wrapping quote/angle for `x`; if `x` or `y`
+   markdown link destination is skipped whole: from the candidate the walk
+   goes left to the nearest `)` or `(`, and a `(` preceded by `]` means
+   the URL is structure (`[guild notice](https://example.com)` keeps its
+   sentence), so a credit that exists only as a destination is not taken
+   by this rule - and a later candidate in the same destination
+   (`https://www.example.com` after a failed `www.`,
+   `https://example.com/chapter.html` after a path dot) is caught by the
+   same region walk even though its span no longer contains `](`. A quote or angle mark wrapping the name is a token boundary too, not part of the host: `Visit "frewebnovel.com"` and `See <<frewebnovel.com>>` both read the label as `frewebnovel`. In the source, a raw `(` right after the dot rejects that candidate - the pair owns those letters - and the next dot is tried, so a later host still reads (`prefix.(hello) ... frewebnovel.com` finds the site); an escaped paren passes (the obfuscation family, `novel\.\(c\)om`). *Stops*: at a space, a dot, or a wrapping quote/angle for `x`; if `x` or `y`
    is too short, `y` runs past `MAX_EXT`, or the token holds a forbidden
    character, the next dot is
    tried. *Success*: the span starts at the first char of the token and ends
@@ -239,6 +258,17 @@ link destination (`](` before the token) is structure, not a credit.
    already finished: the scan stops right after that closing quote, so the
    dialogue stays and only the credit leaves (`He said "Hi there" Read
    freweovel.com now.` -> `He said "Hi there"`).
+   *Exception - glued styled credit*: when the source dot is escaped
+   (`\.`), the extension carries letters outside the prose blocks, the
+   domain is plain prose with no further obfuscation mark, nothing but
+   whitespace follows the candidate, and the domain does not open its own
+   sentence (line start, or a sentence end before it), the dot is a prose
+   period glued to a credit, not a host: the span is the extension alone,
+   so only the credit leaves (`The gate opened\.𝓷𝓸𝓿𝓮𝓵` -> `The gate opened\.`).
+   A raw dot is a host separator and the address keeps its whole sentence
+   (`Read freewebnovel.𝓬𝓸𝓶` -> `""`), and an obfuscated domain
+   (`fr\(e\)ewebn\(o\)vel\.𝓬𝓸𝓶`) fails the mark check and goes whole -
+   the classes split on the source text, not on the extension's shape.
 4. **Widen: the pair.** *Starts*: both ends of the span. *Looks for*: left, a
    `PAIRS` opener; right, its matched closer, reachable by stepping through
    non-alphanumeric characters; the walk also stops at a sentence-end mark.
@@ -292,6 +322,18 @@ The rumbling sounded different from before\.𝕔𝕣𝕖𝕕𝕚𝕥𝕔𝕣𝕖
 
 She checked the [guild notice](https://example.com) before leaving.
   -> (kept)               (link destination is structure)
+
+She checked the [guild notice](https://www.example.com) before leaving.
+  -> (kept)               (region walk: a later candidate in the same destination)
+
+The gate opened\.𝓷𝓸𝓿𝓮𝓵
+  -> The gate opened\.    (glued styled credit: only the extension leaves)
+
+Read freewebnovel.𝓬𝓸𝓶
+  -> (removed)             (raw dot: the address takes its sentence)
+
+Read latest chapters at freёweɓnovel\.com Only\.
+  -> (removed)             (corpus: a credit line goes whole)
 
 ```
 
@@ -523,11 +565,12 @@ or quote markers are not reinterpreted.
 sentence/marks bases; rule 4 only reads what they left.
 
 **Status.** Implemented on branch `pr/chikari-watermark-rule4`, both
-sources in PR #65: 55/55 en.chikari tests (12 new), dev bank 62/62,
-240-chapter corpus unchanged (0 false positives, 0 misses), 9 real
-chikari/NovelBuddy lines removed surgically; fmt/clippy wasm32
-`-D warnings`/package/verify green on en.chikari **and** en.novelbuddy,
-whose `watermark.rs` ships byte-identical (sha256 `bfebdcc51b9f`).
+sources in PR #65: 61 en.chikari tests (6 new; the same suite runs
+68/68 in the dev bank), 240-chapter corpus unchanged (0 false positives,
+0 misses), 9 real chikari/NovelBuddy lines removed surgically;
+fmt/clippy wasm32 `-D warnings`/package/verify green on en.chikari
+**and** en.novelbuddy, whose `watermark.rs` ships byte-identical
+(sha256 `a91e6da4c801`).
 Sourcery review (4 comments) addressed in `8b172c1b` and `cbba12fe`.
 CodeRabbit round 1 (3 comments) answered in `70b30e5b`/`0d1cc040`: the
 extended-Latin foreign-count carve-out was replaced by the sentence-mark
@@ -538,8 +581,19 @@ in `8e65bab4`: `MAX_EXT` bounds the host extension so a glued credit's
 sentence stays, the pair-beside step is skipped when the span already
 widened into a pair, a markdown link destination is no longer read as a
 site, and the detached prefix is re-checked for a frame after another
-pass edits the body. Upstream PR #960 is not touched (stays on
-`9ebf002d`).
+pass edits the body. CodeRabbit round 3 (3 comments) answered in
+`ae406bc0`: the link-destination exclusion walks the region left of the
+candidate so every candidate inside one destination stays prose, a glued
+styled credit beside a plain unobfuscated domain mid-sentence loses only
+its extension, a changed line with no alphanumeric left is dropped with
+its prefix, and `SENTENCE_MIDS` gains the dashes and the middle dot so a
+framed name between them keeps its sentence. Two follow-ups on that round
+were answered in `2921605e`: the
+link-region walk balances parentheses so a parenthesised path segment
+inside one destination no longer leaks a candidate, and the glued credit
+requires an escaped source dot so a raw-dot address
+(`Read freewebnovel.𝓬𝓸𝓶`) keeps its whole sentence. Upstream PR #960 is not
+touched (stays on `9ebf002d`).
 
 **Closed by the ASCII skeleton:** foreign-dominant emphasis
 (`*Рeй*`) and a short fully foreign word in an ASCII frame
@@ -557,8 +611,10 @@ corpus). Pre-existing behaviour, not introduced by rule 4 - left as
 is.
 
 **Residual (0 corpus occurrences):** a name with Latin-extension letters
-framed by non-sentence marks (`* Kiều *`, `- Kiều -`) is still taken -
-the ASCII skeleton passes (3 ASCII letters >= 1 foreign). Corpus check:
+framed by a non-sentence mark (`* Kiều *`) is still taken - the ASCII
+skeleton passes (3 ASCII letters >= 1 foreign). The dash and middle-dot
+frames (`- Kiều -`, `· Kiều ·`) keep the name since round 3: they are
+`SENTENCE_MIDS`, and a sentence mark never frames. Corpus check:
 the Latin-extension letters occur on 26 lines, all inside watermark
 tokens (credits and garbles), never in a prose name.
 
@@ -589,9 +645,10 @@ He asked, Kiều, before leaving.
   -> The gate opened.     (the prefix is the frame's left mark)
 ```
 
-**Residual (0 corpus occurrences):** a prose period glued to a styled credit
-of at most `MAX_EXT` (8) letters after the dot still reads as a host and
-takes its sentence; a credit that exists only inside a link destination is
+**Residual (0 corpus occurrences):** a glued styled credit with prose
+after it (`The gate opened\.𝓷𝓸𝓿𝓮𝓵 was heard`) still reads as a host and
+takes its sentence - the glue only fires when the candidate runs to the
+end of the line; a credit that exists only inside a link destination is
 left to rules 2-3 (the visible-text form is still taken here).
 
 ---
@@ -601,7 +658,7 @@ left to rules 2-3 (the visible-text form is still taken here).
 | Element | Rule 1 (URL) | Rule 2 (spelled) | Rule 3 (foreign) | Rule 4 (frame) |
 |:--|:--|:--|:--|:--|
 | Threshold | `MIN_SIDE` + `MIN_DOMAIN` | `MIN_LETTERS` + `MIN_SEPARATORS` | shape: ratio / spike / `MIN_FOREIGN` | shape: foreign letter + ASCII skeleton in the word, frame marks outside `SENTENCE_ENDS`/`SENTENCE_MIDS` / identical exotic mark without a word (no numeric constant) |
-| Base span | whole sentence | marks + letters | sentence (weak spike, or little English around) / marks + letters | the frame itself (identity span) |
+| Base span | whole sentence, or the extension alone for a glued styled credit | marks + letters | sentence (weak spike, or little English around) / marks + letters | the frame itself (identity span) |
 | Pair widening | `removal_span()` | `removal_span()` | `removal_span()` | `removal_span()` |
 | Pair reading | `pair_of()` | `pair_of()` | `pair_of()` | `pair_of()` |
 | Unescaped view | `plain_view()` | `plain_view()` | `plain_view()` | `plain_view()` |
