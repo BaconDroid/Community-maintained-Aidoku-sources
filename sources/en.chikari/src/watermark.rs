@@ -49,7 +49,10 @@ fn is_sentence_end(ch: char) -> bool {
 	SENTENCE_ENDS.contains(&ch)
 }
 
-const SENTENCE_MIDS: &[char] = &[',', ':', ';'];
+const SENTENCE_MIDS: &[char] = &[
+	',', ':', ';', '-', '\u{2010}', '\u{2011}', '\u{2012}', '\u{2013}', '\u{2014}', '\u{2015}',
+	'\u{00B7}',
+];
 
 fn is_sentence_mid(ch: char) -> bool {
 	SENTENCE_MIDS.contains(&ch)
@@ -539,7 +542,7 @@ fn is_prose(ch: char) -> bool {
 fn strip_with(
 	line: &str,
 	find: impl Fn(&[char], &[usize], &[char]) -> Option<(usize, usize)>,
-	base: impl Fn(&[char], usize, usize) -> (usize, usize),
+	base: impl Fn(&[char], &[usize], &[char], usize, usize) -> (usize, usize),
 ) -> String {
 	let mut text: Vec<char> = line.chars().collect();
 	loop {
@@ -547,7 +550,7 @@ fn strip_with(
 		let Some((start, end)) = find(&plain, &map, &text) else {
 			break;
 		};
-		let base_span = base(&plain, start, end);
+		let base_span = base(&plain, &map, &text, start, end);
 		let span = removal_span(&plain, start, end, base_span);
 		let pair_taken = span != base_span;
 		let (from, to) = source_span(&text, &map, span.0, span.1);
@@ -582,7 +585,7 @@ fn strip_foreign(line: &str) -> String {
 	strip_with(
 		line,
 		|plain, _, _| (0..plain.len()).find_map(|at| foreign_word(plain, at)),
-		|plain, start, end| {
+		|plain, _, _, start, end| {
 			let foreign = plain[start..end]
 				.iter()
 				.filter(|ch| ch.is_alphabetic() && !is_prose(**ch))
@@ -612,7 +615,7 @@ fn strip_spelled(line: &str) -> String {
 			}
 			None
 		},
-		spelled_span,
+		|plain, _, _, start, end| spelled_span(plain, start, end),
 	)
 }
 
@@ -638,12 +641,21 @@ pub fn first_site(plain: &[char], map: &[usize], source: &[char]) -> Option<(usi
 		}
 		let start = kept[v_start];
 		let end = kept[v_end - 1] + 1;
-		let mut back = start;
-		while back > 0 && plain[back - 1].is_whitespace() {
-			back -= 1;
+		let mut linked = plain[start..end].windows(2).any(|pair| pair == [']', '(']);
+		if !linked {
+			let mut probe = start;
+			while probe > 0 {
+				let prev = plain[probe - 1];
+				if prev == ')' {
+					break;
+				}
+				if prev == '(' {
+					linked = probe >= 2 && plain[probe - 2] == ']';
+					break;
+				}
+				probe -= 1;
+			}
 		}
-		let linked = (back >= 2 && plain[back - 1] == '(' && plain[back - 2] == ']')
-			|| plain[start..end].windows(2).any(|pair| pair == [']', '(']);
 		if linked {
 			search_from = v_dot + 1;
 			continue;
@@ -772,9 +784,48 @@ fn sentence_base(plain: &[char], start: usize) -> (usize, usize) {
 }
 
 fn strip_site(line: &str) -> String {
-	strip_with(line, first_site, |plain, start, _| {
+	strip_with(line, first_site, |plain, map, source, start, end| {
+		if glued_credit(plain, map, source, start, end) {
+			let dot = plain[start..end]
+				.iter()
+				.position(|ch| *ch == '.')
+				.map_or(start, |at| start + at + 1);
+			return (dot, end);
+		}
 		sentence_base(plain, start)
 	})
+}
+
+fn glued_credit(plain: &[char], map: &[usize], source: &[char], start: usize, end: usize) -> bool {
+	let Some(rel) = plain[start..end].iter().position(|ch| *ch == '.') else {
+		return false;
+	};
+	let dot = start + rel;
+	let domain = &plain[start..dot];
+	let ext = &plain[dot + 1..end];
+	if !ext.iter().any(|ch| ch.is_alphabetic() && !is_prose(*ch)) {
+		return false;
+	}
+	if domain.iter().any(|ch| ch.is_alphabetic() && !is_prose(*ch)) {
+		return false;
+	}
+	let src_start = map.get(start).copied().unwrap_or(source.len());
+	let src_dot = map.get(dot).copied().unwrap_or(source.len());
+	let mut domain_src = &source[src_start..src_dot];
+	if domain_src.last() == Some(&'\\') {
+		domain_src = &domain_src[..domain_src.len() - 1];
+	}
+	if domain_src.iter().any(|ch| matches!(ch, '\\' | '(' | ')')) {
+		return false;
+	}
+	if plain[end..].iter().any(|ch| !ch.is_whitespace()) {
+		return false;
+	}
+	let mut probe = src_start;
+	while probe > 0 && source[probe - 1].is_whitespace() {
+		probe -= 1;
+	}
+	!(probe == 0 || is_sentence_end(source[probe - 1]))
 }
 
 fn is_quote(ch: char) -> bool {
@@ -868,7 +919,7 @@ fn strip_framed(line: &str) -> String {
 	strip_with(
 		line,
 		|plain, _, _| framed(plain),
-		|_, start, end| (start, end),
+		|_, _, _, start, end| (start, end),
 	)
 }
 
@@ -922,7 +973,7 @@ pub fn strip(block: &str) -> String {
 			}
 		}
 		let mut cleaned = String::from(cleaned.trim());
-		if cleaned.is_empty() {
+		if cleaned.is_empty() || !cleaned.chars().any(|ch| ch.is_alphanumeric()) {
 			continue;
 		}
 		if line.ends_with("  ") && at + 1 < lines.len() {
@@ -1270,6 +1321,53 @@ mod tests {
 			),
 			"The rumbling sounded different from before\\."
 		);
+	}
+
+	#[aidoku_test]
+	fn a_glued_styled_credit_keeps_its_prose() {
+		assert_eq!(
+			strip(
+				"The gate opened\\.\
+				 \u{1D4F7}\u{1D4F8}\u{1D4FF}\u{1D4EE}\u{1D4F5}"
+			),
+			"The gate opened\\."
+		);
+		assert_eq!(
+			strip(
+				"This content is taken from fr\\(e\\)ewebn\\(o\\)vel\\.\
+				 \u{1D4EC}\u{1D4F8}\u{1D4F6}"
+			),
+			""
+		);
+	}
+
+	#[aidoku_test]
+	fn a_link_destination_keeps_its_sentence_whatever_the_candidate() {
+		let www = "She checked the [guild notice](https://www.example.com) before leaving.";
+		assert_eq!(strip(www), www);
+		let path =
+			"She checked the [guild notice](https://example.com/chapter.html) before leaving.";
+		assert_eq!(strip(path), path);
+		let bare = "See example.com for more.";
+		assert_eq!(strip(bare), "");
+	}
+
+	#[aidoku_test]
+	fn a_retry_that_leaves_only_a_marker_drops_the_line() {
+		assert_eq!(
+			strip("> * Read frewebnovel.com now. N\u{43E}v\u{435}l *"),
+			""
+		);
+	}
+
+	#[aidoku_test]
+	fn a_dash_or_middle_dot_frame_keeps_the_name() {
+		let em = "He met \u{2014} Ki\u{1EC1}u \u{2014} at the gate that morning, waiting.";
+		assert_eq!(strip(em), em);
+		let hy = "He met - Ki\u{1EC1}u - at the gate that morning, waiting.";
+		assert_eq!(strip(hy), hy);
+		let mid = "He met \u{B7} Ki\u{1EC1}u \u{B7} at the gate that morning, waiting.";
+		assert_eq!(strip(mid), mid);
 	}
 
 	#[aidoku_test]
