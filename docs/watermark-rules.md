@@ -25,13 +25,15 @@ holds a letter; a letterless pair is text and stays.
 ## Constants
 
 ```
-const MIN_LETTERS: usize = 3;      // rule 2
-const MIN_SEPARATORS: usize = 3;   // rule 2
 const MIN_SIDE: usize = 3;         // rule 1: y, and minimum letters in the domain
 const MIN_DOMAIN: usize = 6;       // rule 1: whole token before the dot
-const MIN_FOREIGN: usize = 3;      // rule 3
+const MAX_EXT: usize = 6;          // rule 1: host extension ceiling
+
+const MIN_LETTERS: usize = 3;      // rule 2
+const MIN_SEPARATORS: usize = 3;   // rule 2
 const MAX_SPELL_SPAN: usize = 512; // rule 2: run ceiling
-const MAX_EXT: usize = 8;             // rule 1: host extension ceiling
+
+const MIN_FOREIGN: usize = 3;      // rule 3
 ```
 
 Rule 4 adds no numeric threshold: its condition is shape (a mixed word
@@ -202,7 +204,7 @@ back to the space or another dot, made of alphanumeric characters, `-`,
 `\` and `/`.
 
 **Threshold.** `MIN_DOMAIN` (6) token characters including `MIN_SIDE` (3)
-letters; `MIN_SIDE` (3) characters for `y`, at most `MAX_EXT` (8); the first
+letters; `MIN_SIDE` (3) characters for `y`, at most `MAX_EXT` (6); the first
 character after the dot must be lowercase. The length drops `Rain.exe`; the
 character check drops ellipsis prose (`I...don't...hmm`); the `y` ceiling
 drops a prose period glued to a long styled credit
@@ -226,7 +228,7 @@ every candidate inside one destination reads the same way
    all alphanumeric/`-`/`\`/`/` (the hyphen counts: `novel-fire` is 10); a leading `://` scheme is skipped for the token read
    (`https://freweovel.com` reads `freweovel.com`), while the span still starts at the token start; after the
    dot, the first letter must be lowercase, then `y` = at least `MIN_SIDE` (3)
-   and at most `MAX_EXT` (8) alphanumeric characters - except a two-character
+   and at most `MAX_EXT` (6) alphanumeric characters - except a two-character
    `y` directly before a path
    (`freweovel.co/chapter-1` is a credit, `focusboost.sh:` is a file). A
    markdown link destination is skipped whole: from the candidate the walk
@@ -570,7 +572,7 @@ sources in PR #65: 61 en.chikari tests (6 new; the same suite runs
 0 misses), 9 real chikari/NovelBuddy lines removed surgically;
 fmt/clippy wasm32 `-D warnings`/package/verify green on en.chikari
 **and** en.novelbuddy, whose `watermark.rs` ships byte-identical
-(sha256 `a91e6da4c801`).
+(sha256 `f022124f421f`).
 Sourcery review (4 comments) addressed in `8b172c1b` and `cbba12fe`.
 CodeRabbit round 1 (3 comments) answered in `70b30e5b`/`0d1cc040`: the
 extended-Latin foreign-count carve-out was replaced by the sentence-mark
@@ -592,7 +594,11 @@ were answered in `2921605e`: the
 link-region walk balances parentheses so a parenthesised path segment
 inside one destination no longer leaks a candidate, and the glued credit
 requires an escaped source dot so a raw-dot address
-(`Read freewebnovel.𝓬𝓸𝓶`) keeps its whole sentence. Upstream PR #960 is not
+(`Read freewebnovel.𝓬𝓸𝓶`) keeps its whole sentence. Two later commits tighten and tidy rule 1's
+constants: `87fc650a` caps the host extension at six characters
+(`MAX_EXT` 8 -> 6) and `59b6d02d` groups the numeric constants by the
+rule that reads them (rule 1, rule 2, rule 3 - a pure move, no value
+changes). Upstream PR #960 is not
 touched (stays on `9ebf002d`).
 
 **Closed by the ASCII skeleton:** foreign-dominant emphasis
