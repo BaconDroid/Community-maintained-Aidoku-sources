@@ -38,13 +38,10 @@ const MIN_FOREIGN: usize = 3;      // rule 3
 
 Rule 4 adds no numeric threshold: its condition is shape (a mixed word
 or exotic marks), not a number. It does add one mark group beside the
-existing `SENTENCE_ENDS`: `SENTENCE_MIDS` - the marks a sentence owns
-and a watermark frame never uses. Its members come from the same
-prose-block enumeration that built `PAIRS` and `QUOTES`: every mark of
-the four blocks that neither opens nor closes a sentence but continues
-one - `, : ;`, the dashes (`-` U+002D, U+2010 to U+2015) and the
-middle dot (`·` U+00B7). A name in apposition sits between them
-(`— Kiều —`, `- Kiều -`, `· Kiều ·`); a watermark frame never does.
+existing `SENTENCE_ENDS`: `SENTENCE_MIDS`, listed and justified in its own
+section below - the marks a sentence owns and a watermark frame never
+uses.
+
 
 ## Prose blocks
 
@@ -122,6 +119,43 @@ comma, colon and semicolon - with the dashes and the middle dot, the
 mid-sentence.
 
 **End condition.** A marker only closes a sentence when a space follows it.
+
+---
+
+## `SENTENCE_MIDS`
+
+The marks a sentence **continues** with: they stand inside a sentence and
+never open or close one. A watermark frame never uses them - a name in
+apposition may sit between them, a frame may not.
+
+**Source.** The same prose-block enumeration that built `PAIRS`,
+`SENTENCE_ENDS` and `QUOTES`: every mark of the four blocks that neither
+ends a sentence nor stands as a quote or a pair, but continues one.
+
+**Result: 11 marks.**
+
+```
+,    U+002C   comma
+:    U+003A   colon
+;    U+003B   semicolon
+-    U+002D   hyphen-minus
+‐    U+2010   hyphen
+‑    U+2011   non-breaking hyphen
+‒    U+2012   figure dash
+–    U+2013   en dash
+—    U+2014   em dash
+―    U+2015   horizontal bar
+·    U+00B7   middle dot
+```
+
+**Excluded:** the eight `SENTENCE_ENDS` close a sentence, the inverted
+marks (`!` U+00A1, `?` U+00BF) open one, the leaders (`..` U+2024, `...`
+U+2026, `-` U+2025) extend one, the quotes and pairs are structure, and
+the signs (`#` `%` `&` `*` `/` `@` `\` `§` `¶`) and primes appear anywhere
+in prose.
+
+**Apposition test.** A name in apposition sits between three of them
+(`— Kiều —`, `- Kiều -`, `· Kiều ·`); a watermark frame never does.
 
 ---
 
