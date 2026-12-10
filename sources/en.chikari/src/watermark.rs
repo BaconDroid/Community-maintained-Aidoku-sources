@@ -15,15 +15,15 @@ const SENTENCE_ENDS: &[char] = &[
 	'.', '!', '?', '\u{203C}', '\u{203D}', '\u{2047}', '\u{2048}', '\u{2049}',
 ];
 
-const MIN_LETTERS: usize = 3;
-const MIN_SEPARATORS: usize = 3;
-
 const MIN_SIDE: usize = 3;
 const MIN_DOMAIN: usize = 6;
+const MAX_EXT: usize = 8;
+
+const MIN_LETTERS: usize = 3;
+const MIN_SEPARATORS: usize = 3;
+const MAX_SPELL_SPAN: usize = 512;
 
 const MIN_FOREIGN: usize = 3;
-const MAX_SPELL_SPAN: usize = 512;
-const MAX_EXT: usize = 8;
 
 fn pair_close(open: char) -> Option<char> {
 	PAIRS.iter().find(|pair| pair.0 == open).map(|pair| pair.1)
@@ -1326,6 +1326,18 @@ mod tests {
 			),
 			"The rumbling sounded different from before\\."
 		);
+	}
+
+	#[aidoku_test]
+	fn a_nine_letter_extension_is_not_a_host() {
+		let line = "New novel chapters are published on novelbuddy.insurance";
+		assert_eq!(strip(line), line);
+	}
+
+	#[aidoku_test]
+	fn an_eight_letter_extension_is_a_host() {
+		assert_eq!(strip("Read at novelbuddy.online"), "");
+		assert_eq!(strip("Read at novelbuddy.services"), "");
 	}
 
 	#[aidoku_test]
