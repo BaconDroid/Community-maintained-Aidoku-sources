@@ -497,11 +497,15 @@ prose blocks plus any whitespace) reads as a credit **by shape**: no site
 name is listed anywhere in the code.
 
 **Threshold.** Three readings, all name-free:
-1. *Ratio* - at least half of the word's alphabetic letters sit outside
-   the prose blocks, **and** the word's own sentence holds at most two
+1. *Ratio* - at least half of the word's alphabetic letters, **less one**,
+   sit outside the prose blocks (`foreign * 2 >= letters - 1`), **and**
+   the word's own sentence holds at most two
    English words besides it, **and** the word is not pure CJK. The two
    guards keep prose safe: the CJK gloss and the Korean onomatopoeia
-   inside an English sentence never fire.
+   inside an English sentence never fire. The one-letter slack is what
+   lets a run whose letters sit mostly in a prose block still read:
+   `ƝƟВƐ` counts `Ɛ` (U+0190) as prose, so the plain half asks for
+   `4 >= 5` and misses.
 2. *Spike* - at least 5 ASCII letters carrying 1 or more letters outside
    the prose blocks, at most a quarter of the letters (the styled letters
    planted inside an ASCII word), **and** no sentence end anywhere in the
@@ -661,10 +665,12 @@ test `a_foreign_dominant_frame_stays`.
 **Residual inherited from rule 3 (0 corpus occurrences):** a fully
 foreign word of >= 3 letters (`кофе`) is always taken by rule 3 before
 rule 4 sees it - `strip("кофе")` returns `""` with no frame at all.
-Standardizing it would mean touching `MIN_FOREIGN` or the ratio, rule 3's
-frozen thresholds (this issue, and their blast radius: the whole
-corpus). Pre-existing behaviour, not introduced by rule 4 - left as
-is.
+Standardizing it would mean touching `MIN_FOREIGN`, rule 3's other
+threshold - the ratio itself already moved once, to
+`foreign * 2 >= letters - 1` (one corpus A/B at 0 diff over the 240
+chapters, suite still green, both known misses of a run with a prose
+letter inside it closed). Pre-existing behaviour, not introduced by
+rule 4 - left as is.
 
 **Residual (0 corpus occurrences):** a name with Latin-extension letters
 framed by a non-sentence mark (`* Kiều *`) is still taken - the ASCII

@@ -488,7 +488,7 @@ fn foreign_word(text: &[char], at: usize) -> Option<(usize, usize)> {
 	let cjk = word
 		.iter()
 		.all(|ch| !ch.is_alphabetic() || is_prose(*ch) || is_cjk(*ch));
-	let ratio = letters >= 2 && foreign * 2 >= letters && !cjk && {
+	let ratio = letters >= 2 && foreign * 2 >= letters - 1 && !cjk && {
 		let (from, to) = sentence_span(text, at);
 		english_words_outside(text, from, to, (at, end)) <= 2
 	};
