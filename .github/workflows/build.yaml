@@ -19,7 +19,7 @@ permissions:
 env:
   # Only these sources are compiled on every push. The rest of the published
   # list is carried over from gh-pages and rebuilt into the index unchanged.
-  REBUILT_SOURCES: "en.chikari en.novelbuddy"
+  REBUILT_SOURCES: "en.chikari en.novelbuddy en.novelarchive"
 
 jobs:
   build:
