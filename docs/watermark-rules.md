@@ -702,7 +702,7 @@ sources in PR #65: 64 en.chikari tests (9 new; the same suite runs
 0 misses), 9 real chikari/NovelBuddy lines removed surgically;
 fmt/clippy wasm32 `-D warnings`/package/verify green on en.chikari
 **and** en.novelbuddy, whose `watermark.rs` ships byte-identical
-(sha256 `c4289771360c`).
+(sha256 `ba0f04ff69c9`).
 Sourcery review (4 comments) addressed in `8b172c1b` and `cbba12fe`.
 CodeRabbit round 1 (3 comments) answered in `70b30e5b`/`0d1cc040`: the
 extended-Latin foreign-count carve-out was replaced by the sentence-mark
