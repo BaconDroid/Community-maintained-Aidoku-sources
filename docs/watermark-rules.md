@@ -27,7 +27,7 @@ holds a letter; a letterless pair is text and stays.
 ```
 const MIN_SIDE: usize = 3;         // rule 1: y, and minimum letters in the domain
 const MIN_DOMAIN: usize = 6;       // rule 1: whole token before the dot
-const MAX_EXT: usize = 6;          // rule 1: host extension ceiling
+const MAX_EXT: usize = 8;          // rule 1: host extension ceiling
 
 const MIN_LETTERS: usize = 3;      // rule 2
 const MIN_SEPARATORS: usize = 3;   // rule 2
@@ -204,7 +204,7 @@ back to the space or another dot, made of alphanumeric characters, `-`,
 `\` and `/`.
 
 **Threshold.** `MIN_DOMAIN` (6) token characters including `MIN_SIDE` (3)
-letters; `MIN_SIDE` (3) characters for `y`, at most `MAX_EXT` (6); the first
+letters; `MIN_SIDE` (3) characters for `y`, at most `MAX_EXT` (8); the first
 character after the dot must be lowercase. The length drops `Rain.exe`; the
 character check drops ellipsis prose (`I...don't...hmm`); the `y` ceiling
 drops a prose period glued to a long styled credit
@@ -228,7 +228,7 @@ every candidate inside one destination reads the same way
    all alphanumeric/`-`/`\`/`/` (the hyphen counts: `novel-fire` is 10); a leading `://` scheme is skipped for the token read
    (`https://freweovel.com` reads `freweovel.com`), while the span still starts at the token start; after the
    dot, the first letter must be lowercase, then `y` = at least `MIN_SIDE` (3)
-   and at most `MAX_EXT` (6) alphanumeric characters - except a two-character
+   and at most `MAX_EXT` (8) alphanumeric characters - except a two-character
    `y` directly before a path
    (`freweovel.co/chapter-1` is a credit, `focusboost.sh:` is a file). A
    markdown link destination is skipped whole: from the candidate the walk
@@ -576,7 +576,7 @@ sources in PR #65: 64 en.chikari tests (9 new; the same suite runs
 0 misses), 9 real chikari/NovelBuddy lines removed surgically;
 fmt/clippy wasm32 `-D warnings`/package/verify green on en.chikari
 **and** en.novelbuddy, whose `watermark.rs` ships byte-identical
-(sha256 `fb42b2381dc9`).
+(sha256 `c4289771360c`).
 Sourcery review (4 comments) addressed in `8b172c1b` and `cbba12fe`.
 CodeRabbit round 1 (3 comments) answered in `70b30e5b`/`0d1cc040`: the
 extended-Latin foreign-count carve-out was replaced by the sentence-mark
@@ -599,8 +599,12 @@ link-region walk balances parentheses so a parenthesised path segment
 inside one destination no longer leaks a candidate, and the glued credit
 requires an escaped source dot so a raw-dot address
 (`Read freewebnovel.𝓬𝓸𝓶`) keeps its whole sentence. Two later commits tighten and tidy rule 1's
-constants: `87fc650a` caps the host extension at six characters
-(`MAX_EXT` 8 -> 6) and `59b6d02d` groups the numeric constants by the
+constants: `87fc650a` tightened the host extension to six characters
+and `4affe66d` put it back at eight (six cost a real false negative for
+seven-letter TLDs and protected nothing the lowercase check does not
+already cover - no corpus line ever carried a 7- or 8-letter extension,
+and the boundary tests now pin nine against eight), while `59b6d02d`
+groups the numeric constants by the
 rule that reads them (rule 1, rule 2, rule 3 - a pure move, no value
 changes). `670e664a` then lets the region walk pass a plain unmatched
 `(` so a candidate starting inside a parenthesised destination is read
@@ -676,12 +680,13 @@ rule keeps rather than deletes in an ambiguous line. The closed form of
 the same string is a real destination and keeps for the structural reason;
 both are pinned by `a_destination_with_unbalanced_parens_keeps_its_credit`.
 
-**Residual (0 corpus occurrences):** a host whose extension runs past six
-letters (`novelbuddy.website`) is no longer read as a host, so its credit
-line survives; `novelbuddy.online` (six) is still taken. Multi-label
-country domains (`freewebnovel.co.uk`) were already invisible to this rule
-and stay that way - `co` fails `MIN_DOMAIN`. Pinned by
-`a_seven_letter_extension_is_not_a_host` and `a_six_letter_extension_is_a_host`.
+**Residual (0 corpus occurrences):** a host whose extension runs past
+eight letters (`novelbuddy.insurance`, nine) is not read as a host, so its
+credit line survives; `novelbuddy.online` (six) and `novelbuddy.services`
+(eight) are still taken. Multi-label country domains (`freewebnovel.co.uk`)
+were already invisible to this rule and stay that way - `co` fails
+`MIN_DOMAIN`. Pinned by `a_nine_letter_extension_is_not_a_host` and
+`an_eight_letter_extension_is_a_host`.
 
 ---
 
