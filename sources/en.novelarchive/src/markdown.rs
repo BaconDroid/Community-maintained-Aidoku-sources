@@ -170,7 +170,7 @@ pub fn html_to_markdown(content: &str) -> Result<String> {
 	Ok(with_watermark_hidden(markdown.finish()))
 }
 
-fn with_watermark_hidden(text: String) -> String {
+pub fn with_watermark_hidden(text: String) -> String {
 	if !settings::hide_watermark() {
 		return text;
 	}

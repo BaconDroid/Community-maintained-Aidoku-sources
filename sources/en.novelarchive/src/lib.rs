@@ -18,7 +18,7 @@ mod settings;
 mod watermark;
 
 use helpers::{SearchParams, browse, get, listed_genres, mirror_chapters, parse, request};
-use markdown::{html_to_markdown, paragraphs};
+use markdown::{html_to_markdown, paragraphs, with_watermark_hidden};
 use models::{ChapterResponse, MirrorChapterText, MirrorList, Novel, NovelDetails, NovelList};
 
 const BASE_URL: &str = "https://novelarchive.st";
@@ -147,7 +147,7 @@ impl Source for NovelArchive {
 				.unwrap_or_default(),
 			)?,
 			// The archive's own copies are plain text, which the site prints as is.
-			None => paragraphs(
+			None => with_watermark_hidden(paragraphs(
 				&get::<ChapterResponse>(&format!(
 					"{API_URL}/{}/chapters/{}?prefetch=1",
 					manga.key, chapter.key
@@ -155,7 +155,7 @@ impl Source for NovelArchive {
 				.chapter
 				.content
 				.unwrap_or_default(),
-			),
+			)),
 		};
 		if text.is_empty() {
 			bail!("This chapter has no text on Novel Archive yet");
