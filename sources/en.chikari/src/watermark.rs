@@ -652,8 +652,8 @@ pub fn first_site(plain: &[char], map: &[usize], source: &[char]) -> Option<(usi
 				} else if prev == '(' {
 					if depth > 0 {
 						depth -= 1;
-					} else {
-						linked = probe >= 2 && plain[probe - 2] == ']';
+					} else if probe >= 2 && plain[probe - 2] == ']' {
+						linked = true;
 						break;
 					}
 				}
@@ -1329,6 +1329,14 @@ mod tests {
 	}
 
 	#[aidoku_test]
+	fn a_destination_with_unbalanced_parens_keeps_its_credit() {
+		let closed = "[title](see (https://freweovel.com))";
+		assert_eq!(strip(closed), closed);
+		let unclosed = "[title](see (https://freweovel.com)";
+		assert_eq!(strip(unclosed), unclosed);
+	}
+
+	#[aidoku_test]
 	fn a_nine_letter_extension_is_not_a_host() {
 		let line = "New novel chapters are published on novelbuddy.insurance";
 		assert_eq!(strip(line), line);
@@ -1378,6 +1386,8 @@ mod tests {
 	fn a_destination_with_parens_inside_keeps_its_sentence() {
 		let inner = "She checked [notice](https://example.com/(folder)/subdomain.example.com) before leaving.";
 		assert_eq!(strip(inner), inner);
+		let nested = "She checked [notice](https://example.com/(folder.name/subdomain.example.com)) before leaving.";
+		assert_eq!(strip(nested), nested);
 	}
 
 	#[aidoku_test]
