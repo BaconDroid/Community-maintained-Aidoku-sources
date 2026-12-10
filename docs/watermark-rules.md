@@ -736,6 +736,11 @@ per-line work with no behaviour change (pre-sized collectors,
 `narrow_pairs` folded into `plain_view`, an all-prose early-out for the
 foreign and framed stages, a retry that re-runs only the frame rule, and
 the paren branches `dot_site` cannot reach: the 240-chapter corpus runs
-3.71 s -> 1.04 s with byte-identical output).
+3.71 s -> 1.04 s with byte-identical output), `a35288ed` swaps two
+counting loops for their standard primitives (the letter floor stops at
+`MIN_SIDE` instead of walking the whole domain, and `sentence_span` carries
+the quote parity instead of recounting the prefix for every candidate), and
+`fb7333cf` bumps en.chikari to source version 6 and en.novelbuddy to 11 -
+the version Aidoku readers see.
 Upstream PR #960 is not
 touched (stays on `9ebf002d`).
