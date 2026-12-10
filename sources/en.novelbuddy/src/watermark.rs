@@ -701,13 +701,13 @@ fn dot_site(view: &[char], dot: usize) -> Option<(usize, usize, usize)> {
 	{
 		domain = &view[start + offset + 3..dot];
 	}
+	let letters = domain
+		.iter()
+		.filter(|ch| ch.is_alphabetic())
+		.take(MIN_SIDE)
+		.count();
 	if domain.len() < MIN_DOMAIN
-		|| domain
-			.iter()
-			.filter(|ch| ch.is_alphabetic())
-			.take(MIN_SIDE)
-			.count()
-			< MIN_SIDE
+		|| letters < MIN_SIDE
 		|| !domain
 			.iter()
 			.all(|ch| ch.is_alphanumeric() || matches!(ch, '-' | '\\' | '/'))
