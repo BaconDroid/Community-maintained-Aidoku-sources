@@ -43,8 +43,8 @@ and a watermark frame never uses. Its members come from the same
 prose-block enumeration that built `PAIRS` and `QUOTES`: every mark of
 the four blocks that neither opens nor closes a sentence but continues
 one - `, : ;`, the dashes (`-` U+002D, U+2010 to U+2015) and the
-middle dot (`-` U+00B7). A name in apposition sits between them
-(`- Kiều -`, `- Kiều -`, `- Kiều -`); a watermark frame never does.
+middle dot (`·` U+00B7). A name in apposition sits between them
+(`— Kiều —`, `- Kiều -`, `· Kiều ·`); a watermark frame never does.
 
 ## Prose blocks
 
@@ -158,7 +158,9 @@ it keeps.
 
 ## The four rules, in order
 
-**Application order:** URL > spelled credit > foreign word > frame.
+**Application order:** URL > spelled credit > foreign word > frame - rules 1-3
+keep priority and their sentence/marks bases; rule 4 only reads what they
+left.
 
 ```
 strip(line) = strip_framed(strip_foreign(strip_spelled(strip_site(line))))
@@ -172,6 +174,18 @@ alphanumeric character is the prefix's husk - the frame took the content
 and only a marker survives - so the line goes entirely instead of
 re-emitting the bare marker (`> * Read frewebnovel.com now. Nоvеl *`
 leaves nothing, not a lone `>`).
+
+**Line prefix.** The chain runs on the body after the line prefix
+(`>`, list bullet) is detached. When it finds nothing, the raw line is
+read once: a frame whose left mark *is* the prefix (`* Nоvеlight * The
+gate opened.`) is read there, and the prefix leaves with the span that
+consumed it - a bullet standing outside the frame stays (`* Some prose
+* Nоvеlight * more` keeps its bullet). When another pass already edited
+the body, the joined line is checked for a frame once instead: the
+chain leaves the body frame-free, so any frame found there uses the
+prefix (`* Nоvеlight * The gate opened. Read frewebnovel.com now.` ->
+`The gate opened.`), and the check stops at the frame - unrelated list
+or quote markers are not reinterpreted.
 
 The four rules share four tools; the detail of every step (where it starts,
 what it looks for, when it stops) is in each rule below.
@@ -342,6 +356,27 @@ Read latest chapters at freёweɓnovel\.com Only\.
   -> (removed)             (corpus: a credit line goes whole)
 
 ```
+
+**Residual (0 corpus occurrences):** a glued styled credit with prose
+after it (`The gate opened\.𝓷𝓸𝓿𝓮𝓵 was heard`) still reads as a host and
+takes its sentence - the glue only fires when the candidate runs to the
+end of the line; a credit that exists only inside a link destination is
+left to rules 2-3 (the visible-text form is still taken here).
+
+**Residual (0 corpus occurrences):** a credit behind an *unclosed* link
+destination (`[title](see (https://freweovel.com)`) is kept - with an
+unmatched `](` the walk cannot tell where the destination ends, and the
+rule keeps rather than deletes in an ambiguous line. The closed form of
+the same string is a real destination and keeps for the structural reason;
+both are pinned by `a_destination_with_unbalanced_parens_keeps_its_credit`.
+
+**Residual (0 corpus occurrences):** a host whose extension runs past
+eight letters (`novelbuddy.insurance`, nine) is not read as a host, so its
+credit line survives; `novelbuddy.online` (six) and `novelbuddy.services`
+(eight) are still taken. Multi-label country domains (`freewebnovel.co.uk`)
+were already invisible to this rule and stay that way - `co` fails
+`MIN_DOMAIN`. Pinned by `a_nine_letter_extension_is_not_a_host` and
+`an_eight_letter_extension_is_a_host`.
 
 ### Rule 2: spelled credit
 
@@ -555,22 +590,79 @@ or the same exotic mark on both sides without a word.
 7. **Pair beside.** same as rules 1-3.
 8. **Loop.** same as rules 1-3.
 
-**Line prefix.** The chain runs on the body after the line prefix
-(`>`, list bullet) is detached. When it finds nothing, the raw line is
-read once: a frame whose left mark *is* the prefix (`* Nоvеlight * The
-gate opened.`) is read there, and the prefix leaves with the span that
-consumed it - a bullet standing outside the frame stays (`* Some prose
-* Nоvеlight * more` keeps its bullet). When another pass already edited
-the body, the joined line is checked for a frame once instead: the
-chain leaves the body frame-free, so any frame found there uses the
-prefix (`* Nоvеlight * The gate opened. Read frewebnovel.com now.` ->
-`The gate opened.`), and the check stops at the frame - unrelated list
-or quote markers are not reinterpreted.
+**Examples.**
+```
+Yes, ... the # Nоvеlight # opportune time for an invasion?
+  -> Yes, ... the opportune time for an invasion?
 
-**Order.** Rule 4 runs last: rules 1-3 keep priority and their
-sentence/marks bases; rule 4 only reads what they left.
+Is it the # Nоvеlight * end?
+  -> Is it the end?               (different marks allowed)
 
-**Status.** Implemented on branch `pr/chikari-watermark-rule4`, both
+knelt down, ❁ ❁ (Don't copy, read here) falling face-first ...
+  -> knelt down, falling face-first ...
+
+*italic* and **bold** stay
+  -> (kept)               (word holds no letter outside the prose blocks)
+
+"♩ ♫ \~" stays
+  -> (kept)               (scene separator: two different notes)
+
+*Рeй* in a busy sentence stays
+  -> (kept)               (foreign-dominant: ASCII skeleton required)
+
+He asked, Kiều, before leaving.
+  -> (kept)               (sentence marks never frame)
+
+* Nоvеlight * The gate opened.
+  -> The gate opened.     (the prefix is the frame's left mark)
+```
+
+**Closed by the ASCII skeleton:** foreign-dominant emphasis
+(`*Рeй*`) and a short fully foreign word in an ASCII frame
+(`# ЖЖ #`) inside a busy sentence - rule 3 misses those (its
+English-words guard, and `MIN_FOREIGN` = 3), so rule 4 was eating them
+without the guard; ASCII >= foreign keeps them. Proven A/B, regression
+test `a_foreign_dominant_frame_stays`.
+
+**Residual inherited from rule 3 (0 corpus occurrences):** a fully
+foreign word of >= 3 letters (`кофе`) is always taken by rule 3 before
+rule 4 sees it - `strip("кофе")` returns `""` with no frame at all.
+Standardizing it would mean touching `MIN_FOREIGN` or the ratio, rule 3's
+frozen thresholds (this issue, and their blast radius: the whole
+corpus). Pre-existing behaviour, not introduced by rule 4 - left as
+is.
+
+**Residual (0 corpus occurrences):** a name with Latin-extension letters
+framed by a non-sentence mark (`* Kiều *`) is still taken - the ASCII
+skeleton passes (3 ASCII letters >= 1 foreign). The dash and middle-dot
+frames (`- Kiều -`, `· Kiều ·`) keep the name since round 3: they are
+`SENTENCE_MIDS`, and a sentence mark never frames. Corpus check:
+the Latin-extension letters occur on 26 lines, all inside watermark
+tokens (credits and garbles), never in a prose name.
+
+---
+
+## Standardisation
+
+| Element | Rule 1 (URL) | Rule 2 (spelled) | Rule 3 (foreign) | Rule 4 (frame) |
+|:--|:--|:--|:--|:--|
+| Threshold | `MIN_SIDE` + `MIN_DOMAIN` + `MAX_EXT` | `MIN_LETTERS` + `MIN_SEPARATORS` | shape: ratio / spike / `MIN_FOREIGN` | shape: foreign letter + ASCII skeleton in the word, frame marks outside `SENTENCE_ENDS`/`SENTENCE_MIDS` / identical exotic mark without a word (no numeric constant) |
+| Base span | whole sentence, or the extension alone for a glued styled credit | marks + letters | sentence (weak spike, or little English around) / marks + letters | the frame itself (identity span) |
+| Pair widening | `removal_span()` | `removal_span()` | `removal_span()` | `removal_span()` |
+| Pair reading | `pair_of()` | `pair_of()` | `pair_of()` | `pair_of()` |
+| Unescaped view | `plain_view()` | `plain_view()` | `plain_view()` | `plain_view()` |
+| Index mapping | `source_span()` | `source_span()` | `source_span()` | `source_span()` |
+| Space join | `squash()` | `squash()` | `squash()` | `squash()` |
+| Pair after removal | yes, if it holds a letter, not past a sentence end, not when the span widened into a pair | yes, if it holds a letter, not past a sentence end, not when the span widened into a pair | yes, if it holds a letter, not past a sentence end, not when the span widened into a pair | yes, if it holds a letter, not past a sentence end, not when the span widened into a pair |
+
+The four rules share the same reading and removal primitives. The only
+difference is the premise (what to find) and the base span (what to remove
+first). The pair is no longer a branch that replaces the span: it widens it,
+in all four rules.
+
+## Status
+
+Implemented on branch `pr/chikari-watermark-rule4`, both
 sources in PR #65: 64 en.chikari tests (9 new; the same suite runs
 71/71 in the dev bank), 240-chapter corpus unchanged (0 false positives,
 0 misses), 9 real chikari/NovelBuddy lines removed surgically;
@@ -613,94 +705,3 @@ the paren branches `dot_site` cannot reach: the 240-chapter corpus runs
 3.71 s -> 1.04 s with byte-identical output).
 Upstream PR #960 is not
 touched (stays on `9ebf002d`).
-
-**Closed by the ASCII skeleton:** foreign-dominant emphasis
-(`*Рeй*`) and a short fully foreign word in an ASCII frame
-(`# ЖЖ #`) inside a busy sentence - rule 3 misses those (its
-English-words guard, and `MIN_FOREIGN` = 3), so rule 4 was eating them
-without the guard; ASCII >= foreign keeps them. Proven A/B, regression
-test `a_foreign_dominant_frame_stays`.
-
-**Residual inherited from rule 3 (0 corpus occurrences):** a fully
-foreign word of >= 3 letters (`кофе`) is always taken by rule 3 before
-rule 4 sees it - `strip("кофе")` returns `""` with no frame at all.
-Standardizing it would mean touching `MIN_FOREIGN` or the ratio, rule 3's
-frozen thresholds (this issue, and their blast radius: the whole
-corpus). Pre-existing behaviour, not introduced by rule 4 - left as
-is.
-
-**Residual (0 corpus occurrences):** a name with Latin-extension letters
-framed by a non-sentence mark (`* Kiều *`) is still taken - the ASCII
-skeleton passes (3 ASCII letters >= 1 foreign). The dash and middle-dot
-frames (`- Kiều -`, `· Kiều ·`) keep the name since round 3: they are
-`SENTENCE_MIDS`, and a sentence mark never frames. Corpus check:
-the Latin-extension letters occur on 26 lines, all inside watermark
-tokens (credits and garbles), never in a prose name.
-
-**Examples.**
-```
-Yes, ... the # Nоvеlight # opportune time for an invasion?
-  -> Yes, ... the opportune time for an invasion?
-
-Is it the # Nоvеlight * end?
-  -> Is it the end?               (different marks allowed)
-
-knelt down, ❁ ❁ (Don't copy, read here) falling face-first ...
-  -> knelt down, falling face-first ...
-
-*italic* and **bold** stay
-  -> (kept)               (word holds no letter outside the prose blocks)
-
-"♩ ♫ \~" stays
-  -> (kept)               (scene separator: two different notes)
-
-*Рeй* in a busy sentence stays
-  -> (kept)               (foreign-dominant: ASCII skeleton required)
-
-He asked, Kiều, before leaving.
-  -> (kept)               (sentence marks never frame)
-
-* Nоvеlight * The gate opened.
-  -> The gate opened.     (the prefix is the frame's left mark)
-```
-
-**Residual (0 corpus occurrences):** a glued styled credit with prose
-after it (`The gate opened\.𝓷𝓸𝓿𝓮𝓵 was heard`) still reads as a host and
-takes its sentence - the glue only fires when the candidate runs to the
-end of the line; a credit that exists only inside a link destination is
-left to rules 2-3 (the visible-text form is still taken here).
-
-**Residual (0 corpus occurrences):** a credit behind an *unclosed* link
-destination (`[title](see (https://freweovel.com)`) is kept - with an
-unmatched `](` the walk cannot tell where the destination ends, and the
-rule keeps rather than deletes in an ambiguous line. The closed form of
-the same string is a real destination and keeps for the structural reason;
-both are pinned by `a_destination_with_unbalanced_parens_keeps_its_credit`.
-
-**Residual (0 corpus occurrences):** a host whose extension runs past
-eight letters (`novelbuddy.insurance`, nine) is not read as a host, so its
-credit line survives; `novelbuddy.online` (six) and `novelbuddy.services`
-(eight) are still taken. Multi-label country domains (`freewebnovel.co.uk`)
-were already invisible to this rule and stay that way - `co` fails
-`MIN_DOMAIN`. Pinned by `a_nine_letter_extension_is_not_a_host` and
-`an_eight_letter_extension_is_a_host`.
-
----
-
-## Standardisation
-
-| Element | Rule 1 (URL) | Rule 2 (spelled) | Rule 3 (foreign) | Rule 4 (frame) |
-|:--|:--|:--|:--|:--|
-| Threshold | `MIN_SIDE` + `MIN_DOMAIN` | `MIN_LETTERS` + `MIN_SEPARATORS` | shape: ratio / spike / `MIN_FOREIGN` | shape: foreign letter + ASCII skeleton in the word, frame marks outside `SENTENCE_ENDS`/`SENTENCE_MIDS` / identical exotic mark without a word (no numeric constant) |
-| Base span | whole sentence, or the extension alone for a glued styled credit | marks + letters | sentence (weak spike, or little English around) / marks + letters | the frame itself (identity span) |
-| Pair widening | `removal_span()` | `removal_span()` | `removal_span()` | `removal_span()` |
-| Pair reading | `pair_of()` | `pair_of()` | `pair_of()` | `pair_of()` |
-| Unescaped view | `plain_view()` | `plain_view()` | `plain_view()` | `plain_view()` |
-| Index mapping | `source_span()` | `source_span()` | `source_span()` | `source_span()` |
-| Space join | `squash()` | `squash()` | `squash()` | `squash()` |
-| Pair after removal | yes, if it holds a letter, not past a sentence end, not when the span widened into a pair | yes, if it holds a letter, not past a sentence end, not when the span widened into a pair | yes, if it holds a letter, not past a sentence end, not when the span widened into a pair | yes, if it holds a letter, not past a sentence end, not when the span widened into a pair |
-
-The four rules share the same reading and removal primitives. The only
-difference is the premise (what to find) and the base span (what to remove
-first). The pair is no longer a branch that replaces the span: it widens it,
-in all four rules.
