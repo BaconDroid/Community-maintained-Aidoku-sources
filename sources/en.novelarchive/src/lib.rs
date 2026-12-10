@@ -147,7 +147,7 @@ impl Source for NovelArchive {
 				.unwrap_or_default(),
 			)?,
 			// The archive's own copies are plain text, which the site prints as is.
-			None => with_watermark_hidden(paragraphs(
+			None => paragraphs(
 				&get::<ChapterResponse>(&format!(
 					"{API_URL}/{}/chapters/{}?prefetch=1",
 					manga.key, chapter.key
@@ -155,8 +155,9 @@ impl Source for NovelArchive {
 				.chapter
 				.content
 				.unwrap_or_default(),
-			)),
+			),
 		};
+		let text = with_watermark_hidden(text);
 		if text.is_empty() {
 			bail!("This chapter has no text on Novel Archive yet");
 		}

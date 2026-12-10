@@ -161,13 +161,13 @@ pub fn html_to_markdown(content: &str) -> Result<String> {
 	.iter()
 	.any(|tag| content.contains(tag))
 	{
-		return Ok(with_watermark_hidden(paragraphs(content)));
+		return Ok(paragraphs(content));
 	}
 	let mut markdown = Markdown::default();
 	if let Some(root) = Html::parse_fragment_with_url(content, BASE_URL)?.select_first("html") {
 		markdown.element(&root);
 	}
-	Ok(with_watermark_hidden(markdown.finish()))
+	Ok(markdown.finish())
 }
 
 pub fn with_watermark_hidden(text: String) -> String {
