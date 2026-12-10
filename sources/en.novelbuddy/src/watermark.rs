@@ -702,7 +702,12 @@ fn dot_site(view: &[char], dot: usize) -> Option<(usize, usize, usize)> {
 		domain = &view[start + offset + 3..dot];
 	}
 	if domain.len() < MIN_DOMAIN
-		|| domain.iter().filter(|ch| ch.is_alphabetic()).count() < MIN_SIDE
+		|| domain
+			.iter()
+			.filter(|ch| ch.is_alphabetic())
+			.take(MIN_SIDE)
+			.count()
+			< MIN_SIDE
 		|| !domain
 			.iter()
 			.all(|ch| ch.is_alphanumeric() || matches!(ch, '-' | '\\' | '/'))
@@ -736,10 +741,12 @@ fn dot_site(view: &[char], dot: usize) -> Option<(usize, usize, usize)> {
 
 fn sentence_span(text: &[char], at: usize) -> (usize, usize) {
 	let mut start = 0;
+	let mut quotes_before = text[..at].iter().filter(|ch| **ch == '"').count();
 	for candidate in (0..at).rev() {
-		if text[candidate] == '"'
-			&& text[..candidate].iter().filter(|ch| **ch == '"').count() % 2 == 1
-		{
+		if text[candidate] == '"' {
+			quotes_before -= 1;
+		}
+		if text[candidate] == '"' && quotes_before % 2 == 1 {
 			start = candidate + 1;
 			while start < text.len() && text[start].is_whitespace() {
 				start += 1;
