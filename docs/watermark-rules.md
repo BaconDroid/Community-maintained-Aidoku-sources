@@ -232,10 +232,14 @@ every candidate inside one destination reads the same way
    `y` directly before a path
    (`freweovel.co/chapter-1` is a credit, `focusboost.sh:` is a file). A
    markdown link destination is skipped whole: from the candidate the walk
-   goes left to the nearest `)` or `(`, and a `(` preceded by `]` means
-   the URL is structure (`[guild notice](https://example.com)` keeps its
+   goes left balancing parentheses - a `)` opens a depth, a `(` closes one,
+   and only a `(` that is still unmatched and preceded by `]` marks the URL
+   as structure (`[guild notice](https://example.com)` keeps its
    sentence), so a credit that exists only as a destination is not taken
-   by this rule - and a later candidate in the same destination
+   by this rule. A plain unmatched `(` does not end the walk, which is what
+   lets a candidate that starts inside a parenthesised path segment be read
+   the same way as any other (`[notice](https://example.com/(folder.name/subdomain.example.com))`
+   keeps its sentence), and a later candidate in the same destination
    (`https://www.example.com` after a failed `www.`,
    `https://example.com/chapter.html` after a path dot) is caught by the
    same region walk even though its span no longer contains `](`. A quote or angle mark wrapping the name is a token boundary too, not part of the host: `Visit "frewebnovel.com"` and `See <<frewebnovel.com>>` both read the label as `frewebnovel`. In the source, a raw `(` right after the dot rejects that candidate - the pair owns those letters - and the next dot is tried, so a later host still reads (`prefix.(hello) ... frewebnovel.com` finds the site); an escaped paren passes (the obfuscation family, `novel\.\(c\)om`). *Stops*: at a space, a dot, or a wrapping quote/angle for `x`; if `x` or `y`
@@ -567,12 +571,12 @@ or quote markers are not reinterpreted.
 sentence/marks bases; rule 4 only reads what they left.
 
 **Status.** Implemented on branch `pr/chikari-watermark-rule4`, both
-sources in PR #65: 61 en.chikari tests (6 new; the same suite runs
-68/68 in the dev bank), 240-chapter corpus unchanged (0 false positives,
+sources in PR #65: 64 en.chikari tests (9 new; the same suite runs
+71/71 in the dev bank), 240-chapter corpus unchanged (0 false positives,
 0 misses), 9 real chikari/NovelBuddy lines removed surgically;
 fmt/clippy wasm32 `-D warnings`/package/verify green on en.chikari
 **and** en.novelbuddy, whose `watermark.rs` ships byte-identical
-(sha256 `f022124f421f`).
+(sha256 `fb42b2381dc9`).
 Sourcery review (4 comments) addressed in `8b172c1b` and `cbba12fe`.
 CodeRabbit round 1 (3 comments) answered in `70b30e5b`/`0d1cc040`: the
 extended-Latin foreign-count carve-out was replaced by the sentence-mark
@@ -598,7 +602,15 @@ requires an escaped source dot so a raw-dot address
 constants: `87fc650a` caps the host extension at six characters
 (`MAX_EXT` 8 -> 6) and `59b6d02d` groups the numeric constants by the
 rule that reads them (rule 1, rule 2, rule 3 - a pure move, no value
-changes). Upstream PR #960 is not
+changes). `670e664a` then lets the region walk pass a plain unmatched
+`(` so a candidate starting inside a parenthesised destination is read
+instead of swallowing its sentence, `d82cc5a3` cuts the per-line work
+with no behaviour change (pre-sized collectors, `narrow_pairs` folded
+into `plain_view`, an all-prose early-out for the foreign and framed
+stages, and a retry that re-runs only the frame rule: the 240-chapter
+corpus runs 3.71 s -> 1.04 s with byte-identical output), and `a51675db`
+pins the keep decision for a destination whose parens do not balance.
+Upstream PR #960 is not
 touched (stays on `9ebf002d`).
 
 **Closed by the ASCII skeleton:** foreign-dominant emphasis
@@ -656,6 +668,20 @@ after it (`The gate opened\.𝓷𝓸𝓿𝓮𝓵 was heard`) still reads as a ho
 takes its sentence - the glue only fires when the candidate runs to the
 end of the line; a credit that exists only inside a link destination is
 left to rules 2-3 (the visible-text form is still taken here).
+
+**Residual (0 corpus occurrences):** a credit behind an *unclosed* link
+destination (`[title](see (https://freweovel.com)`) is kept - with an
+unmatched `](` the walk cannot tell where the destination ends, and the
+rule keeps rather than deletes in an ambiguous line. The closed form of
+the same string is a real destination and keeps for the structural reason;
+both are pinned by `a_destination_with_unbalanced_parens_keeps_its_credit`.
+
+**Residual (0 corpus occurrences):** a host whose extension runs past six
+letters (`novelbuddy.website`) is no longer read as a host, so its credit
+line survives; `novelbuddy.online` (six) is still taken. Multi-label
+country domains (`freewebnovel.co.uk`) were already invisible to this rule
+and stay that way - `co` fails `MIN_DOMAIN`. Pinned by
+`a_seven_letter_extension_is_not_a_host` and `a_six_letter_extension_is_a_host`.
 
 ---
 
