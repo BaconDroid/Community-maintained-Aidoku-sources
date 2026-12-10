@@ -696,8 +696,8 @@ in all four rules.
 
 ## Status
 
-Implemented on branch `pr/chikari-watermark-rule4`, both
-sources in PR #65: 64 en.chikari tests (9 new; the same suite runs
+Implemented in PR #65, merged into `pr/chikari-watermark-v5` as
+`6f2b1938`, both sources: 64 en.chikari tests (9 new; the same suite runs
 71/71 in the dev bank), 240-chapter corpus unchanged (0 false positives,
 0 misses), 9 real chikari/NovelBuddy lines removed surgically;
 fmt/clippy wasm32 `-D warnings`/package/verify green on en.chikari
