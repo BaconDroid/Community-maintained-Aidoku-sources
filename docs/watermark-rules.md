@@ -598,22 +598,19 @@ were answered in `2921605e`: the
 link-region walk balances parentheses so a parenthesised path segment
 inside one destination no longer leaks a candidate, and the glued credit
 requires an escaped source dot so a raw-dot address
-(`Read freewebnovel.𝓬𝓸𝓶`) keeps its whole sentence. Two later commits tighten and tidy rule 1's
-constants: `87fc650a` tightened the host extension to six characters
-and `4affe66d` put it back at eight (six cost a real false negative for
-seven-letter TLDs and protected nothing the lowercase check does not
-already cover - no corpus line ever carried a 7- or 8-letter extension,
-and the boundary tests now pin nine against eight), while `59b6d02d`
-groups the numeric constants by the
-rule that reads them (rule 1, rule 2, rule 3 - a pure move, no value
-changes). `670e664a` then lets the region walk pass a plain unmatched
-`(` so a candidate starting inside a parenthesised destination is read
-instead of swallowing its sentence, `d82cc5a3` cuts the per-line work
-with no behaviour change (pre-sized collectors, `narrow_pairs` folded
-into `plain_view`, an all-prose early-out for the foreign and framed
-stages, and a retry that re-runs only the frame rule: the 240-chapter
-corpus runs 3.71 s -> 1.04 s with byte-identical output), and `a51675db`
-pins the keep decision for a destination whose parens do not balance.
+(`Read freewebnovel.𝓬𝓸𝓶`) keeps its whole sentence. Three commits then tidy rule 1 without changing a value: `f4f5d5fe`
+groups the numeric constants by the rule that reads them (rule 1, rule 2,
+rule 3 - a pure move) and pins the extension ceiling at eight with its
+two boundary tests (a nine-letter extension is not a host, an
+eight-letter one is), `a1cae95b` lets the region walk pass a plain
+unmatched `(` so a candidate starting inside a parenthesised destination
+is read instead of swallowing its sentence - and pins the keep decision
+for a destination whose parens do not balance - and `595c40f2` cuts the
+per-line work with no behaviour change (pre-sized collectors,
+`narrow_pairs` folded into `plain_view`, an all-prose early-out for the
+foreign and framed stages, a retry that re-runs only the frame rule, and
+the paren branches `dot_site` cannot reach: the 240-chapter corpus runs
+3.71 s -> 1.04 s with byte-identical output).
 Upstream PR #960 is not
 touched (stays on `9ebf002d`).
 
