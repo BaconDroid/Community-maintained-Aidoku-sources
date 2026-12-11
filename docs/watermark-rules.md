@@ -209,7 +209,9 @@ credit glued to a picture still goes while the picture stays, and a block that
 held only pictures comes back as those pictures instead of empty. A removal
 never crosses a picture either - `strip_with()` drains the parts of its span
 that are not a held image - and a changed line left holding only a placeholder
-stays, because a held image is content where a bare marker is husk.
+stays, because a held image is content where a bare marker is husk. A
+placeholder is not a mark either: `is_frame_mark()` and `is_exotic_mark()`
+skip it, so rule 4 cannot frame two pictures or close a credit with one.
 
 Every line is cleaned through its body only: nested quote markers and list
 bullets are structure - detached before the rules run and reattached after
@@ -781,3 +783,8 @@ stops at a held image and a changed line left holding only a placeholder stays
 `2f73dd45` sends en.novelarchive the headers novelarchive.st requires (browser
 user agent plus `Accept-Language`, 403 -> 200 measured on the same URL) and
 `4fff7778` renames the source NovelArchive and takes it to version 3.
+CodeRabbit's round on the PR is answered in `8b9bf2d1` - a held placeholder is
+excluded from `is_frame_mark()` and `is_exotic_mark()`, so rule 4 no longer
+frames two images and drains the space between them - and `14429d8d` - a home
+whose feeds are all failed or emptied by hide-MTL returns the failure instead
+of a blank layout.
