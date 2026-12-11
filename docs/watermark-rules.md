@@ -198,8 +198,15 @@ keep priority and their sentence/marks bases; rule 4 only reads what they
 left.
 
 ```
-strip(line) = strip_framed(strip_foreign(strip_spelled(strip_site(line))))
+strip(block) = release_images(strip_lines(hold_images(block)))
+strip_lines(line) = strip_framed(strip_foreign(strip_spelled(strip_site(line))))
 ```
+
+**Images.** `hold_images()` lifts every `![](...)` span out of the text before the
+chain runs and `release_images()` puts them back, in order, after it. An image
+the site serves is content and no rule reads it as a credit: a frame or a site
+credit glued to a picture still goes while the picture stays, and a block that
+held only pictures comes back as those pictures instead of empty.
 
 Every line is cleaned through its body only: nested quote markers and list
 bullets are structure - detached before the rules run and reattached after
@@ -222,7 +229,7 @@ prefix (`* Nоvеlight * The gate opened. Read frewebnovel.com now.` ->
 `The gate opened.`), and the check stops at the frame - unrelated list
 or quote markers are not reinterpreted.
 
-The four rules share four tools; the detail of every step (where it starts,
+The four rules share five tools; the detail of every step (where it starts,
 what it looks for, when it stops) is in each rule below.
 
 | Tool | Role |
@@ -231,6 +238,7 @@ what it looks for, when it stops) is in each rule below.
 | `removal_span(base, start, end)` | the rule's base span widened on both sides to the pair `pair_of()` finds |
 | `source_span()` | the plain-view indices read back in the source text; the `\` goes with the mark it escapes |
 | `squash()` | closes the space the removal opened (one space, or nothing if the gap touches an edge) |
+| `hold_images()` / `release_images()` | `![](...)` spans leave the view before the rules and come back after, in order |
 
 ### Point 0: scope
 
@@ -695,11 +703,13 @@ tokens (credits and garbles), never in a prose name.
 | Index mapping | `source_span()` | `source_span()` | `source_span()` | `source_span()` |
 | Space join | `squash()` | `squash()` | `squash()` | `squash()` |
 | Pair after removal | yes, if it holds a letter, not past a sentence end, not when the span widened into a pair | yes, if it holds a letter, not past a sentence end, not when the span widened into a pair | yes, if it holds a letter, not past a sentence end, not when the span widened into a pair | yes, if it holds a letter, not past a sentence end, not when the span widened into a pair |
+| Image spans | `hold_images()` / `release_images()` | same | same | same |
 
 The four rules share the same reading and removal primitives. The only
 difference is the premise (what to find) and the base span (what to remove
 first). The pair is no longer a branch that replaces the span: it widens it,
-in all four rules.
+in all four rules. The image guard sits outside the chain, so it holds for all
+four the same way `plain_view()` does.
 
 ## Status
 
