@@ -876,11 +876,17 @@ fn is_quote(ch: char) -> bool {
 		.any(|(open, close)| *open == ch || *close == ch)
 }
 
+// A held image is content, never a mark: rule 4 must not frame two placeholders
+// or read one as the mark that closes a credit.
 fn is_frame_mark(ch: char) -> bool {
-	!ch.is_alphanumeric() && !ch.is_whitespace() && !is_pair_mark(ch) && !is_quote(ch)
+	!ch.is_alphanumeric()
+		&& !ch.is_whitespace()
+		&& ch != IMAGE_HOLD
+		&& !is_pair_mark(ch)
+		&& !is_quote(ch)
 }
 fn is_exotic_mark(ch: char) -> bool {
-	!ch.is_alphanumeric() && !is_prose(ch)
+	!ch.is_alphanumeric() && ch != IMAGE_HOLD && !is_prose(ch)
 }
 
 fn framed(text: &[char]) -> Option<(usize, usize)> {
