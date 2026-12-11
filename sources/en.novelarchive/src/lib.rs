@@ -23,6 +23,9 @@ use models::{ChapterResponse, MirrorChapterText, MirrorList, Novel, NovelDetails
 
 const BASE_URL: &str = "https://novelarchive.st";
 const API_URL: &str = "https://novelarchive.st/api/novels";
+// The site's bot filter answers 403 to the API unless the request carries a
+// browser user agent and an Accept-Language header.
+const USER_AGENT: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1";
 const PAGE_SIZE: i32 = 24;
 // The fixed feeds return at most 50, whatever the limit.
 const FEED_SIZE: i32 = 50;

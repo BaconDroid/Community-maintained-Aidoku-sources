@@ -1,5 +1,5 @@
 use crate::{
-	API_URL, BASE_URL, PAGE_SIZE,
+	API_URL, BASE_URL, PAGE_SIZE, USER_AGENT,
 	models::{ErrorResponse, Genre, GenreList, MirrorChapterList, MirrorList, NovelList},
 	settings,
 };
@@ -41,7 +41,12 @@ const NON_GENRES: [&str; 7] = [
 ];
 
 pub fn request<T: AsRef<str>>(url: T) -> Result<Request> {
-	Ok(Request::get(url)?.header("Accept", "application/json"))
+	Ok(Request::get(url)?
+		.header("User-Agent", USER_AGENT)
+		.header("Accept", "application/json")
+		.header("Accept-Language", "en-US,en;q=0.9")
+		.header("Referer", BASE_URL)
+		.header("Origin", BASE_URL))
 }
 
 pub fn get<T: DeserializeOwned>(url: &str) -> Result<T> {
