@@ -206,7 +206,10 @@ strip_lines(line) = strip_framed(strip_foreign(strip_spelled(strip_site(line))))
 chain runs and `release_images()` puts them back, in order, after it. An image
 the site serves is content and no rule reads it as a credit: a frame or a site
 credit glued to a picture still goes while the picture stays, and a block that
-held only pictures comes back as those pictures instead of empty.
+held only pictures comes back as those pictures instead of empty. A removal
+never crosses a picture either - `strip_with()` drains the parts of its span
+that are not a held image - and a changed line left holding only a placeholder
+stays, because a held image is content where a bare marker is husk.
 
 Every line is cleaned through its body only: nested quote markers and list
 bullets are structure - detached before the rules run and reattached after
@@ -215,7 +218,9 @@ credit goes entirely). A changed line whose trimmed body holds no
 alphanumeric character is the prefix's husk - the frame took the content
 and only a marker survives - so the line goes entirely instead of
 re-emitting the bare marker (`> * Read frewebnovel.com now. Nоvеl *`
-leaves nothing, not a lone `>`).
+leaves nothing, not a lone `>`). A held image is the one thing that
+counts against it: a line whose remaining body is only a placeholder
+stays, so the picture survives a credit that shared its line.
 
 **Line prefix.** The chain runs on the body after the line prefix
 (`>`, list bullet) is detached. When it finds nothing, the raw line is
@@ -762,4 +767,17 @@ the quote parity instead of recounting the prefix for every candidate), and
 `fb7333cf` bumps en.chikari to source version 6 and en.novelbuddy to 11 -
 the version Aidoku readers see.
 Upstream PR #960 is not
-touched (stays on `9ebf002d`).
+touched (stays on `9ebf002d`). `2e8d508d` gives rule 3's ratio its one-letter
+slack (240-chapter corpus unchanged, both known misses closed); `43adae6f`
+puts the same detector on en.novelarchive, so the fork ships one
+`watermark.rs` (`61dedce93db10455`) and one `markdown.rs`
+(`2ed27e53b8e84b12`) across three sources; `0ff0e921` holds `![](...)` spans
+out of the detector, so an image the site serves is never read as a credit and
+an image-only block comes back as its pictures, carried by fork PR #67.
+`812897b5` keeps the picture when a credit shared its line - the removal
+stops at a held image and a changed line left holding only a placeholder stays
+(742-file corpus unchanged; Sourcery's high finding, reproduced first),
+`d1738441` reads `hide_mtl()` once per Discover load instead of once per feed,
+`2f73dd45` sends en.novelarchive the headers novelarchive.st requires (browser
+user agent plus `Accept-Language`, 403 -> 200 measured on the same URL) and
+`4fff7778` renames the source NovelArchive and takes it to version 3.
