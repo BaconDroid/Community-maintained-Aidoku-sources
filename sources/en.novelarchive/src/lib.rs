@@ -223,8 +223,11 @@ impl Home for NovelArchive {
 			})
 		})
 		.collect();
-		if feeds.iter().all(Result::is_err)
-			&& let Err(error) = feeds.swap_remove(0)
+		if !feeds
+			.iter()
+			.any(|feed| matches!(feed, Ok(novels) if !novels.is_empty()))
+			&& let Some(at) = feeds.iter().position(Result::is_err)
+			&& let Err(error) = feeds.swap_remove(at)
 		{
 			return Err(error);
 		}
