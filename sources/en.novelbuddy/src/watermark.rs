@@ -563,7 +563,27 @@ fn strip_with(
 			.enumerate()
 			.any(|(i, ch)| is_sentence_end(*ch) && closes_sentence(&text, from + i))
 			|| is_sentence_end(text[to - 1]);
-		text.drain(from..to);
+		// A held image is content: drain every part of the span except the holds.
+		let mut at = from;
+		let mut to = to;
+		let mut removed = false;
+		while at < to {
+			if text[at] == IMAGE_HOLD {
+				at += 1;
+				continue;
+			}
+			let stop = text[at..to]
+				.iter()
+				.position(|ch| *ch == IMAGE_HOLD)
+				.map_or(to, |rel| at + rel);
+			text.drain(at..stop);
+			to -= stop - at;
+			removed = true;
+			at = stop;
+		}
+		if !removed {
+			break;
+		}
 		let resume = squash(&mut text, from);
 		if consumed_end || pair_taken {
 			continue;
@@ -1044,7 +1064,11 @@ fn strip_lines(block: &str) -> String {
 			}
 		}
 		let mut cleaned = String::from(cleaned.trim());
-		if cleaned.is_empty() || !cleaned.chars().any(|ch| ch.is_alphanumeric()) {
+		if cleaned.is_empty()
+			|| !cleaned
+				.chars()
+				.any(|ch| ch.is_alphanumeric() || ch == IMAGE_HOLD)
+		{
 			continue;
 		}
 		if line.ends_with("  ") && at + 1 < lines.len() {
