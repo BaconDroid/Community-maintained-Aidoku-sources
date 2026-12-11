@@ -203,6 +203,7 @@ impl Home for NovelArchive {
 				.url(1),
 			)
 		};
+		let hide_mtl = settings::hide_mtl();
 		let mut feeds: Vec<Result<Vec<Novel>>> = Request::send_all([
 			request(format!("{API_URL}/trending?limit={FEED_SIZE}"))?,
 			sorted(Some("popular"))?,
@@ -215,7 +216,7 @@ impl Home for NovelArchive {
 		.map(|response| Ok(parse::<NovelList>(response?)?.novels))
 		.map(|feed| {
 			feed.map(|mut novels| {
-				if settings::hide_mtl() {
+				if hide_mtl {
 					novels.retain(|novel| !mtl::mentions_mtl(novel.title()));
 				}
 				novels
