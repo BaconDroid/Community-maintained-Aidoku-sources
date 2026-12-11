@@ -198,8 +198,20 @@ keep priority and their sentence/marks bases; rule 4 only reads what they
 left.
 
 ```
-strip(line) = strip_framed(strip_foreign(strip_spelled(strip_site(line))))
+strip(block) = release_images(strip_lines(hold_images(block)))
+strip_lines(line) = strip_framed(strip_foreign(strip_spelled(strip_site(line))))
 ```
+
+**Images.** `hold_images()` lifts every `![](...)` span out of the text before the
+chain runs and `release_images()` puts them back, in order, after it. An image
+the site serves is content and no rule reads it as a credit: a frame or a site
+credit glued to a picture still goes while the picture stays, and a block that
+held only pictures comes back as those pictures instead of empty. A removal
+never crosses a picture either - `strip_with()` drains the parts of its span
+that are not a held image - and a changed line left holding only a placeholder
+stays, because a held image is content where a bare marker is husk. A
+placeholder is not a mark either: `is_frame_mark()` and `is_exotic_mark()`
+skip it, so rule 4 cannot frame two pictures or close a credit with one.
 
 Every line is cleaned through its body only: nested quote markers and list
 bullets are structure - detached before the rules run and reattached after
@@ -208,7 +220,9 @@ credit goes entirely). A changed line whose trimmed body holds no
 alphanumeric character is the prefix's husk - the frame took the content
 and only a marker survives - so the line goes entirely instead of
 re-emitting the bare marker (`> * Read frewebnovel.com now. Nоvеl *`
-leaves nothing, not a lone `>`).
+leaves nothing, not a lone `>`). A held image is the one thing that
+counts against it: a line whose remaining body is only a placeholder
+stays, so the picture survives a credit that shared its line.
 
 **Line prefix.** The chain runs on the body after the line prefix
 (`>`, list bullet) is detached. When it finds nothing, the raw line is
@@ -222,7 +236,7 @@ prefix (`* Nоvеlight * The gate opened. Read frewebnovel.com now.` ->
 `The gate opened.`), and the check stops at the frame - unrelated list
 or quote markers are not reinterpreted.
 
-The four rules share four tools; the detail of every step (where it starts,
+The four rules share five tools; the detail of every step (where it starts,
 what it looks for, when it stops) is in each rule below.
 
 | Tool | Role |
@@ -231,6 +245,7 @@ what it looks for, when it stops) is in each rule below.
 | `removal_span(base, start, end)` | the rule's base span widened on both sides to the pair `pair_of()` finds |
 | `source_span()` | the plain-view indices read back in the source text; the `\` goes with the mark it escapes |
 | `squash()` | closes the space the removal opened (one space, or nothing if the gap touches an edge) |
+| `hold_images()` / `release_images()` | `![](...)` spans leave the view before the rules and come back after, in order |
 
 ### Point 0: scope
 
@@ -695,11 +710,13 @@ tokens (credits and garbles), never in a prose name.
 | Index mapping | `source_span()` | `source_span()` | `source_span()` | `source_span()` |
 | Space join | `squash()` | `squash()` | `squash()` | `squash()` |
 | Pair after removal | yes, if it holds a letter, not past a sentence end, not when the span widened into a pair | yes, if it holds a letter, not past a sentence end, not when the span widened into a pair | yes, if it holds a letter, not past a sentence end, not when the span widened into a pair | yes, if it holds a letter, not past a sentence end, not when the span widened into a pair |
+| Image spans | `hold_images()` / `release_images()` | same | same | same |
 
 The four rules share the same reading and removal primitives. The only
 difference is the premise (what to find) and the base span (what to remove
 first). The pair is no longer a branch that replaces the span: it widens it,
-in all four rules.
+in all four rules. The image guard sits outside the chain, so it holds for all
+four the same way `plain_view()` does.
 
 ## Status
 
@@ -752,4 +769,22 @@ the quote parity instead of recounting the prefix for every candidate), and
 `fb7333cf` bumps en.chikari to source version 6 and en.novelbuddy to 11 -
 the version Aidoku readers see.
 Upstream PR #960 is not
-touched (stays on `9ebf002d`).
+touched (stays on `9ebf002d`). `2e8d508d` gives rule 3's ratio its one-letter
+slack (240-chapter corpus unchanged, both known misses closed); `43adae6f`
+puts the same detector on en.novelarchive, so the fork ships one
+`watermark.rs` (`61dedce93db10455`) and one `markdown.rs`
+(`2ed27e53b8e84b12`) across three sources; `0ff0e921` holds `![](...)` spans
+out of the detector, so an image the site serves is never read as a credit and
+an image-only block comes back as its pictures, carried by fork PR #67.
+`812897b5` keeps the picture when a credit shared its line - the removal
+stops at a held image and a changed line left holding only a placeholder stays
+(742-file corpus unchanged; Sourcery's high finding, reproduced first),
+`d1738441` reads `hide_mtl()` once per Discover load instead of once per feed,
+`2f73dd45` sends en.novelarchive the headers novelarchive.st requires (browser
+user agent plus `Accept-Language`, 403 -> 200 measured on the same URL) and
+`4fff7778` renames the source NovelArchive and takes it to version 3.
+CodeRabbit's round on the PR is answered in `8b9bf2d1` - a held placeholder is
+excluded from `is_frame_mark()` and `is_exotic_mark()`, so rule 4 no longer
+frames two images and drains the space between them - and `14429d8d` - a home
+whose feeds are all failed or emptied by hide-MTL returns the failure instead
+of a blank layout.

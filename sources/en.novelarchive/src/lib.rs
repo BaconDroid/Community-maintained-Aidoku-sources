@@ -23,6 +23,9 @@ use models::{ChapterResponse, MirrorChapterText, MirrorList, Novel, NovelDetails
 
 const BASE_URL: &str = "https://novelarchive.st";
 const API_URL: &str = "https://novelarchive.st/api/novels";
+// The site's bot filter answers 403 to the API unless the request carries a
+// browser user agent and an Accept-Language header.
+const USER_AGENT: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1";
 const PAGE_SIZE: i32 = 24;
 // The fixed feeds return at most 50, whatever the limit.
 const FEED_SIZE: i32 = 50;
@@ -200,6 +203,7 @@ impl Home for NovelArchive {
 				.url(1),
 			)
 		};
+		let hide_mtl = settings::hide_mtl();
 		let mut feeds: Vec<Result<Vec<Novel>>> = Request::send_all([
 			request(format!("{API_URL}/trending?limit={FEED_SIZE}"))?,
 			sorted(Some("popular"))?,
@@ -210,9 +214,20 @@ impl Home for NovelArchive {
 		])
 		.into_iter()
 		.map(|response| Ok(parse::<NovelList>(response?)?.novels))
+		.map(|feed| {
+			feed.map(|mut novels| {
+				if hide_mtl {
+					novels.retain(|novel| !mtl::mentions_mtl(novel.title()));
+				}
+				novels
+			})
+		})
 		.collect();
-		if feeds.iter().all(Result::is_err)
-			&& let Err(error) = feeds.swap_remove(0)
+		if !feeds
+			.iter()
+			.any(|feed| matches!(feed, Ok(novels) if !novels.is_empty()))
+			&& let Some(at) = feeds.iter().position(Result::is_err)
+			&& let Err(error) = feeds.swap_remove(at)
 		{
 			return Err(error);
 		}

@@ -563,7 +563,27 @@ fn strip_with(
 			.enumerate()
 			.any(|(i, ch)| is_sentence_end(*ch) && closes_sentence(&text, from + i))
 			|| is_sentence_end(text[to - 1]);
-		text.drain(from..to);
+		// A held image is content: drain every part of the span except the holds.
+		let mut at = from;
+		let mut to = to;
+		let mut removed = false;
+		while at < to {
+			if text[at] == IMAGE_HOLD {
+				at += 1;
+				continue;
+			}
+			let stop = text[at..to]
+				.iter()
+				.position(|ch| *ch == IMAGE_HOLD)
+				.map_or(to, |rel| at + rel);
+			text.drain(at..stop);
+			to -= stop - at;
+			removed = true;
+			at = stop;
+		}
+		if !removed {
+			break;
+		}
 		let resume = squash(&mut text, from);
 		if consumed_end || pair_taken {
 			continue;
@@ -856,11 +876,17 @@ fn is_quote(ch: char) -> bool {
 		.any(|(open, close)| *open == ch || *close == ch)
 }
 
+// A held image is content, never a mark: rule 4 must not frame two placeholders
+// or read one as the mark that closes a credit.
 fn is_frame_mark(ch: char) -> bool {
-	!ch.is_alphanumeric() && !ch.is_whitespace() && !is_pair_mark(ch) && !is_quote(ch)
+	!ch.is_alphanumeric()
+		&& !ch.is_whitespace()
+		&& ch != IMAGE_HOLD
+		&& !is_pair_mark(ch)
+		&& !is_quote(ch)
 }
 fn is_exotic_mark(ch: char) -> bool {
-	!ch.is_alphanumeric() && !is_prose(ch)
+	!ch.is_alphanumeric() && ch != IMAGE_HOLD && !is_prose(ch)
 }
 
 fn framed(text: &[char]) -> Option<(usize, usize)> {
@@ -948,7 +974,53 @@ fn strip_framed(line: &str) -> String {
 	)
 }
 
+const IMAGE_HOLD: char = '\u{FFFC}';
+
+// A mirror image is content, never a credit: hold it out of the detector's view
+// and put it back, so a credit glued to it still goes while the picture stays.
 pub fn strip(block: &str) -> String {
+	let (view, images) = hold_images(block);
+	let stripped = strip_lines(&view);
+	let released = release_images(&stripped, &images);
+	if released.trim().is_empty() && !images.is_empty() {
+		return images.join("\n\n");
+	}
+	released
+}
+
+fn hold_images(block: &str) -> (String, Vec<String>) {
+	let mut view = String::new();
+	let mut images: Vec<String> = Vec::new();
+	let mut rest = block;
+	while let Some(at) = rest.find("![](") {
+		let end = rest[at..]
+			.find(')')
+			.map_or(rest.len(), |close| at + close + 1);
+		view.push_str(&rest[..at]);
+		view.push(IMAGE_HOLD);
+		images.push(String::from(&rest[at..end]));
+		rest = &rest[end..];
+	}
+	view.push_str(rest);
+	(view, images)
+}
+
+fn release_images(view: &str, images: &[String]) -> String {
+	let mut released = String::new();
+	let mut next = images.iter();
+	for c in view.chars() {
+		if c == IMAGE_HOLD
+			&& let Some(image) = next.next()
+		{
+			released.push_str(image);
+			continue;
+		}
+		released.push(c);
+	}
+	released
+}
+
+fn strip_lines(block: &str) -> String {
 	let lines: Vec<&str> = block.lines().collect();
 	let mut kept: Vec<String> = Vec::new();
 	for (at, line) in lines.iter().enumerate() {
@@ -998,7 +1070,11 @@ pub fn strip(block: &str) -> String {
 			}
 		}
 		let mut cleaned = String::from(cleaned.trim());
-		if cleaned.is_empty() || !cleaned.chars().any(|ch| ch.is_alphanumeric()) {
+		if cleaned.is_empty()
+			|| !cleaned
+				.chars()
+				.any(|ch| ch.is_alphanumeric() || ch == IMAGE_HOLD)
+		{
 			continue;
 		}
 		if line.ends_with("  ") && at + 1 < lines.len() {
