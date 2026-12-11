@@ -15,14 +15,15 @@ const SENTENCE_ENDS: &[char] = &[
 	'.', '!', '?', '\u{203C}', '\u{203D}', '\u{2047}', '\u{2048}', '\u{2049}',
 ];
 
-const MIN_LETTERS: usize = 3;
-const MIN_SEPARATORS: usize = 3;
-
 const MIN_SIDE: usize = 3;
 const MIN_DOMAIN: usize = 6;
+const MAX_EXT: usize = 8;
+
+const MIN_LETTERS: usize = 3;
+const MIN_SEPARATORS: usize = 3;
+const MAX_SPELL_SPAN: usize = 512;
 
 const MIN_FOREIGN: usize = 3;
-const MAX_SPELL_SPAN: usize = 512;
 
 fn pair_close(open: char) -> Option<char> {
 	PAIRS.iter().find(|pair| pair.0 == open).map(|pair| pair.1)
@@ -46,6 +47,19 @@ fn is_mark(ch: char) -> bool {
 
 fn is_sentence_end(ch: char) -> bool {
 	SENTENCE_ENDS.contains(&ch)
+}
+
+const SENTENCE_MIDS: &[char] = &[
+	',', ':', ';', '-', '\u{2010}', '\u{2011}', '\u{2012}', '\u{2013}', '\u{2014}', '\u{2015}',
+	'\u{00B7}',
+];
+
+fn is_sentence_mid(ch: char) -> bool {
+	SENTENCE_MIDS.contains(&ch)
+}
+
+fn is_sentence_mark(ch: char) -> bool {
+	is_sentence_end(ch) || is_sentence_mid(ch)
 }
 
 const QUOTES: &[(char, char)] = &[
@@ -131,10 +145,13 @@ fn scan_pairs(text: &[char]) -> Vec<(usize, usize)> {
 }
 
 fn pair_of(text: &[char], start: usize, end: usize) -> Option<(usize, usize)> {
-	let mut found: Vec<(usize, usize)> = scan_pairs(text)
-		.into_iter()
-		.filter(|(open, close)| *open < start && *close >= end)
-		.collect();
+	let pairs = scan_pairs(text);
+	let mut found: Vec<(usize, usize)> = Vec::with_capacity(pairs.len());
+	found.extend(
+		pairs
+			.into_iter()
+			.filter(|(open, close)| *open < start && *close >= end),
+	);
 	let mut before = start;
 	while before > 0 {
 		let ch = text[before - 1];
@@ -358,15 +375,19 @@ fn spelled_word(text: &[char], at: usize) -> Spell {
 	if letters < MIN_LETTERS || separators < MIN_SEPARATORS {
 		return Spell::Miss;
 	}
-	let run: Vec<char> = text[at..end]
-		.iter()
-		.copied()
-		.filter(|ch| ch.is_alphabetic())
-		.collect();
-	let stutter = run.iter().all(|ch| *ch == run[0]);
-	let vowels = run
-		.iter()
-		.all(|ch| matches!(ch.to_ascii_lowercase(), 'a' | 'e' | 'i' | 'o' | 'u'));
+	let mut stutter = true;
+	let mut vowels = true;
+	for ch in &text[at..end] {
+		if !ch.is_alphabetic() {
+			continue;
+		}
+		if *ch != text[at] {
+			stutter = false;
+		}
+		if !matches!(ch.to_ascii_lowercase(), 'a' | 'e' | 'i' | 'o' | 'u') {
+			vowels = false;
+		}
+	}
 	if stutter || vowels {
 		Spell::Miss
 	} else {
@@ -381,30 +402,24 @@ fn removal_span(text: &[char], start: usize, end: usize, base: (usize, usize)) -
 	}
 }
 
-fn narrow_pairs(text: &[char]) -> Vec<(usize, usize)> {
-	scan_pairs(text)
-		.into_iter()
-		.filter(|(open, close)| {
-			let inside = &text[open + 1..*close];
-			inside.len() == 1 && inside[0].is_alphabetic()
-		})
-		.collect()
-}
-
 fn plain_view(text: &[char]) -> (Vec<char>, Vec<usize>) {
-	let unescaped: Vec<usize> = (0..text.len())
-		.filter(|at| {
-			!(text[*at] == '\\' && text.get(at + 1).is_some_and(|ch| !ch.is_alphanumeric()))
-		})
-		.collect();
+	let mut unescaped: Vec<usize> = Vec::with_capacity(text.len());
+	for at in 0..text.len() {
+		if !(text[at] == '\\' && text.get(at + 1).is_some_and(|ch| !ch.is_alphanumeric())) {
+			unescaped.push(at);
+		}
+	}
 	let view: Vec<char> = unescaped.iter().map(|at| text[*at]).collect();
 	let mut hidden = Vec::with_capacity(view.len());
 	hidden.resize(view.len(), false);
-	for at in narrow_pairs(&view)
-		.into_iter()
-		.flat_map(|(open, close)| [open, close])
-	{
-		hidden[at] = true;
+	for at in 0..view.len() {
+		let Some(close) = pair_close(view[at]) else {
+			continue;
+		};
+		if at + 2 < view.len() && view[at + 1].is_alphabetic() && view[at + 2] == close {
+			hidden[at] = true;
+			hidden[at + 2] = true;
+		}
 	}
 	let mut plain: Vec<char> = Vec::with_capacity(text.len());
 	let mut map: Vec<usize> = Vec::with_capacity(text.len());
@@ -473,7 +488,7 @@ fn foreign_word(text: &[char], at: usize) -> Option<(usize, usize)> {
 	let cjk = word
 		.iter()
 		.all(|ch| !ch.is_alphabetic() || is_prose(*ch) || is_cjk(*ch));
-	let ratio = letters >= 2 && foreign * 2 >= letters && !cjk && {
+	let ratio = letters >= 2 && foreign * 2 >= letters - 1 && !cjk && {
 		let (from, to) = sentence_span(text, at);
 		english_words_outside(text, from, to, (at, end)) <= 2
 	};
@@ -528,7 +543,7 @@ fn is_prose(ch: char) -> bool {
 fn strip_with(
 	line: &str,
 	find: impl Fn(&[char], &[usize], &[char]) -> Option<(usize, usize)>,
-	base: impl Fn(&[char], usize, usize) -> (usize, usize),
+	base: impl Fn(&[char], &[usize], &[char], usize, usize) -> (usize, usize),
 ) -> String {
 	let mut text: Vec<char> = line.chars().collect();
 	loop {
@@ -536,8 +551,10 @@ fn strip_with(
 		let Some((start, end)) = find(&plain, &map, &text) else {
 			break;
 		};
-		let (from, to) = removal_span(&plain, start, end, base(&plain, start, end));
-		let (from, to) = source_span(&text, &map, from, to);
+		let base_span = base(&plain, &map, &text, start, end);
+		let span = removal_span(&plain, start, end, base_span);
+		let pair_taken = span != base_span;
+		let (from, to) = source_span(&text, &map, span.0, span.1);
 		if to <= from {
 			break;
 		}
@@ -548,7 +565,7 @@ fn strip_with(
 			|| is_sentence_end(text[to - 1]);
 		text.drain(from..to);
 		let resume = squash(&mut text, from);
-		if consumed_end {
+		if consumed_end || pair_taken {
 			continue;
 		}
 		let Some(open) = (resume..text.len()).find(|&at| !text[at].is_whitespace()) else {
@@ -566,10 +583,13 @@ fn strip_with(
 }
 
 fn strip_foreign(line: &str) -> String {
+	if !line.chars().any(|ch| !is_prose(ch)) {
+		return line.into();
+	}
 	strip_with(
 		line,
 		|plain, _, _| (0..plain.len()).find_map(|at| foreign_word(plain, at)),
-		|plain, start, end| {
+		|plain, _, _, start, end| {
 			let foreign = plain[start..end]
 				.iter()
 				.filter(|ch| ch.is_alphabetic() && !is_prose(**ch))
@@ -599,15 +619,19 @@ fn strip_spelled(line: &str) -> String {
 			}
 			None
 		},
-		spelled_span,
+		|plain, _, _, start, end| spelled_span(plain, start, end),
 	)
 }
 
 pub fn first_site(plain: &[char], map: &[usize], source: &[char]) -> Option<(usize, usize)> {
-	let kept: Vec<usize> = (0..plain.len())
-		.filter(|at| !matches!(plain[*at], '(' | ')'))
-		.collect();
-	let view: Vec<char> = kept.iter().map(|at| plain[*at]).collect();
+	let mut kept: Vec<usize> = Vec::with_capacity(plain.len());
+	let mut view: Vec<char> = Vec::with_capacity(plain.len());
+	for (at, ch) in plain.iter().enumerate() {
+		if !matches!(ch, '(' | ')') {
+			kept.push(at);
+			view.push(*ch);
+		}
+	}
 	let mut search_from = 0;
 	while let Some((v_start, v_dot, v_end)) =
 		(search_from..view.len()).find_map(|at| dot_site(&view, at))
@@ -625,6 +649,29 @@ pub fn first_site(plain: &[char], map: &[usize], source: &[char]) -> Option<(usi
 		}
 		let start = kept[v_start];
 		let end = kept[v_end - 1] + 1;
+		let mut linked = plain[start..end].windows(2).any(|pair| pair == [']', '(']);
+		if !linked {
+			let mut probe = start;
+			let mut depth = 0;
+			while probe > 0 {
+				let prev = plain[probe - 1];
+				if prev == ')' {
+					depth += 1;
+				} else if prev == '(' {
+					if depth > 0 {
+						depth -= 1;
+					} else if probe >= 2 && plain[probe - 2] == ']' {
+						linked = true;
+						break;
+					}
+				}
+				probe -= 1;
+			}
+		}
+		if linked {
+			search_from = v_dot + 1;
+			continue;
+		}
 		return Some((start, end));
 	}
 	None
@@ -654,8 +701,13 @@ fn dot_site(view: &[char], dot: usize) -> Option<(usize, usize, usize)> {
 	{
 		domain = &view[start + offset + 3..dot];
 	}
+	let letters = domain
+		.iter()
+		.filter(|ch| ch.is_alphabetic())
+		.take(MIN_SIDE)
+		.count();
 	if domain.len() < MIN_DOMAIN
-		|| domain.iter().filter(|ch| ch.is_alphabetic()).count() < MIN_SIDE
+		|| letters < MIN_SIDE
 		|| !domain
 			.iter()
 			.all(|ch| ch.is_alphanumeric() || matches!(ch, '-' | '\\' | '/'))
@@ -663,7 +715,7 @@ fn dot_site(view: &[char], dot: usize) -> Option<(usize, usize, usize)> {
 		return None;
 	}
 	let mut first_at = dot + 1;
-	while matches!(view.get(first_at), Some('(') | Some(')') | Some('\\')) {
+	while view.get(first_at) == Some(&'\\') {
 		first_at += 1;
 	}
 	let first = *view.get(first_at)?;
@@ -671,15 +723,17 @@ fn dot_site(view: &[char], dot: usize) -> Option<(usize, usize, usize)> {
 		return None;
 	}
 	let mut end = first_at + 1;
-	while end < view.len() && (view[end].is_alphanumeric() || matches!(view[end], '(' | ')' | '\\'))
-	{
+	while end < view.len() && (view[end].is_alphanumeric() || view[end] == '\\') {
 		end += 1;
 	}
-	while end > first_at && matches!(view[end - 1], '(' | ')' | '\\') {
+	while end > first_at && view[end - 1] == '\\' {
 		end -= 1;
 	}
 	let y_len = end - first_at;
 	if y_len < MIN_SIDE && !(y_len == 2 && view.get(end) == Some(&'/')) {
+		return None;
+	}
+	if y_len > MAX_EXT {
 		return None;
 	}
 	Some((start, dot, end))
@@ -687,10 +741,12 @@ fn dot_site(view: &[char], dot: usize) -> Option<(usize, usize, usize)> {
 
 fn sentence_span(text: &[char], at: usize) -> (usize, usize) {
 	let mut start = 0;
+	let mut quotes_before = text[..at].iter().filter(|ch| **ch == '"').count();
 	for candidate in (0..at).rev() {
-		if text[candidate] == '"'
-			&& text[..candidate].iter().filter(|ch| **ch == '"').count() % 2 == 1
-		{
+		if text[candidate] == '"' {
+			quotes_before -= 1;
+		}
+		if text[candidate] == '"' && quotes_before % 2 == 1 {
 			start = candidate + 1;
 			while start < text.len() && text[start].is_whitespace() {
 				start += 1;
@@ -746,9 +802,150 @@ fn sentence_base(plain: &[char], start: usize) -> (usize, usize) {
 }
 
 fn strip_site(line: &str) -> String {
-	strip_with(line, first_site, |plain, start, _| {
+	strip_with(line, first_site, |plain, map, source, start, end| {
+		if let Some(dot) = glued_credit(plain, map, source, start, end) {
+			return (dot + 1, end);
+		}
 		sentence_base(plain, start)
 	})
+}
+
+fn glued_credit(
+	plain: &[char],
+	map: &[usize],
+	source: &[char],
+	start: usize,
+	end: usize,
+) -> Option<usize> {
+	let rel = plain[start..end].iter().position(|ch| *ch == '.')?;
+	let dot = start + rel;
+	let domain = &plain[start..dot];
+	let ext = &plain[dot + 1..end];
+	if !ext.iter().any(|ch| ch.is_alphabetic() && !is_prose(*ch)) {
+		return None;
+	}
+	if domain.iter().any(|ch| ch.is_alphabetic() && !is_prose(*ch)) {
+		return None;
+	}
+	let src_start = map.get(start).copied().unwrap_or(source.len());
+	let src_dot = map.get(dot).copied().unwrap_or(source.len());
+	let mut domain_src = &source[src_start..src_dot];
+	if domain_src.last() != Some(&'\\') {
+		return None;
+	}
+	domain_src = &domain_src[..domain_src.len() - 1];
+	if domain_src.iter().any(|ch| matches!(ch, '\\' | '(' | ')')) {
+		return None;
+	}
+	if plain[end..].iter().any(|ch| !ch.is_whitespace()) {
+		return None;
+	}
+	let mut probe = src_start;
+	while probe > 0 && source[probe - 1].is_whitespace() {
+		probe -= 1;
+	}
+	if probe == 0 || is_sentence_end(source[probe - 1]) {
+		return None;
+	}
+	Some(dot)
+}
+
+fn is_quote(ch: char) -> bool {
+	QUOTES
+		.iter()
+		.any(|(open, close)| *open == ch || *close == ch)
+}
+
+fn is_frame_mark(ch: char) -> bool {
+	!ch.is_alphanumeric() && !ch.is_whitespace() && !is_pair_mark(ch) && !is_quote(ch)
+}
+fn is_exotic_mark(ch: char) -> bool {
+	!ch.is_alphanumeric() && !is_prose(ch)
+}
+
+fn framed(text: &[char]) -> Option<(usize, usize)> {
+	let mut at = 0;
+	while at < text.len() {
+		let mark = text[at];
+		if !is_frame_mark(mark) {
+			at += 1;
+			continue;
+		}
+		let mut left_end = at;
+		while left_end < text.len() && text[left_end] == mark {
+			left_end += 1;
+		}
+		let mut word_at = left_end;
+		while word_at < text.len() && text[word_at].is_whitespace() {
+			word_at += 1;
+		}
+		let word_end = (word_at..text.len())
+			.take_while(|&i| text[i].is_alphanumeric())
+			.last()
+			.map_or(word_at, |i| i + 1);
+		if word_end > word_at {
+			let word = &text[word_at..word_end];
+			let foreign = word
+				.iter()
+				.filter(|ch| ch.is_alphabetic() && !is_prose(**ch))
+				.count();
+			let ascii = word.iter().filter(|ch| ch.is_ascii_alphabetic()).count();
+			if foreign == 0 || ascii < foreign {
+				at = left_end;
+				continue;
+			}
+			let mut close_at = word_end;
+			while close_at < text.len() && text[close_at].is_whitespace() {
+				close_at += 1;
+			}
+			let Some(&close) = text.get(close_at) else {
+				at = left_end;
+				continue;
+			};
+			if !is_frame_mark(close) {
+				at = left_end;
+				continue;
+			}
+			if is_sentence_mark(mark) || is_sentence_mark(close) {
+				at = left_end;
+				continue;
+			}
+			let mut close_end = close_at;
+			while close_end < text.len() && text[close_end] == close {
+				close_end += 1;
+			}
+			return Some((at, close_end));
+		}
+		if word_at == left_end {
+			at = left_end;
+			continue;
+		}
+		let Some(&close) = text.get(word_at) else {
+			at = left_end;
+			continue;
+		};
+		if close != mark || !is_frame_mark(close) || !is_exotic_mark(mark) {
+			at = left_end;
+			continue;
+		}
+		let mut close_end = word_at;
+		while close_end < text.len() && text[close_end] == close {
+			close_end += 1;
+		}
+		return Some((at, close_end));
+	}
+	None
+}
+
+fn strip_framed(line: &str) -> String {
+	if !line.chars().any(|ch| !is_prose(ch)) {
+		return line.into();
+	}
+	strip_with(
+		line,
+		|plain, _, _| framed(plain),
+		|_, _, _, start, end| (start, end),
+	)
 }
 
 pub fn strip(block: &str) -> String {
@@ -781,13 +978,27 @@ pub fn strip(block: &str) -> String {
 			break;
 		}
 		let (marker, body) = line.split_at(split);
-		let cleaned = strip_foreign(&strip_spelled(&strip_site(body)));
+		let mut marker = marker;
+		let mut cleaned = strip_framed(&strip_foreign(&strip_spelled(&strip_site(body))));
 		if cleaned == body {
-			kept.push((*line).into());
-			continue;
+			let raw = strip_framed(line);
+			if raw == *line {
+				kept.push((*line).into());
+				continue;
+			}
+			marker = "";
+			cleaned = raw;
+		} else if !marker.is_empty() {
+			let mut joined = String::from(marker);
+			joined.push_str(&cleaned);
+			let framed = strip_framed(&joined);
+			if framed != joined {
+				marker = "";
+				cleaned = framed;
+			}
 		}
 		let mut cleaned = String::from(cleaned.trim());
-		if cleaned.is_empty() {
+		if cleaned.is_empty() || !cleaned.chars().any(|ch| ch.is_alphanumeric()) {
 			continue;
 		}
 		if line.ends_with("  ") && at + 1 < lines.len() {
@@ -797,7 +1008,10 @@ pub fn strip(block: &str) -> String {
 		joined.push_str(&cleaned);
 		kept.push(joined);
 	}
-	kept.join("\n").trim_end().into()
+	let mut out = kept.join("\n");
+	let end = out.trim_end().len();
+	out.truncate(end);
+	out
 }
 
 #[cfg(test)]
@@ -1020,6 +1234,201 @@ mod tests {
 			strip("Read (frewebnovel.com. Mirror.) (The gate opened.)"),
 			"(The gate opened.)"
 		);
+	}
+
+	#[aidoku_test]
+	fn a_framed_two_letter_name_is_read_by_shape() {
+		assert_eq!(
+			strip(
+				"\"Yes, with the Empress and Prince Kasim out of the country, don't you think that now is the # N\u{43E}v\u{435}light # opportune time for an invasion?\""
+			),
+			"\"Yes, with the Empress and Prince Kasim out of the country, don't you think that now is the opportune time for an invasion?\""
+		);
+	}
+
+	#[aidoku_test]
+	fn exotic_marks_before_a_bracket_are_a_credit() {
+		assert_eq!(
+			strip(
+				"At the same time, the man in front of me knelt down, \u{2740} \u{2740} (Don\u{2019}t copy, read here) falling face-first onto the ground. He no longer moved or spoke."
+			),
+			"At the same time, the man in front of me knelt down, falling face-first onto the ground. He no longer moved or spoke."
+		);
+		assert_eq!(
+			strip(
+				"She subtly bargained. I racked my brain trying to think of something I could do for her right now, \u{2740} \u{2740} (Don\u{2019}t copy, read here) but there was nothing."
+			),
+			"She subtly bargained. I racked my brain trying to think of something I could do for her right now, but there was nothing."
+		);
+	}
+
+	#[aidoku_test]
+	fn a_frame_reads_two_different_marks() {
+		assert_eq!(
+			strip("Is it the # N\u{43E}v\u{435}light * end?"),
+			"Is it the end?"
+		);
+	}
+
+	#[aidoku_test]
+	fn a_foreign_dominant_frame_stays() {
+		let busy = "As he walked down the busy street he saw a *\u{0420}e\u{0439}* sign hanging above the shop and wondered what it meant today";
+		assert_eq!(strip(busy), busy);
+		let framed = "As he walked down the busy street he saw a # \u{416}\u{416} # sign hanging above the shop and wondered what it meant today";
+		assert_eq!(strip(framed), framed);
+	}
+
+	#[aidoku_test]
+	fn an_ascii_frame_around_plain_prose_stays() {
+		assert_eq!(
+			strip("*italic* and **bold** stay"),
+			"*italic* and **bold** stay"
+		);
+		assert_eq!(strip("# Chapter Title # stays"), "# Chapter Title # stays");
+		assert_eq!(
+			strip("190 - The Start of the Festival #1"),
+			"190 - The Start of the Festival #1"
+		);
+		assert_eq!(strip("> Salvation \\(1\\) <"), "> Salvation \\(1\\) <");
+		assert_eq!(
+			strip(
+				"Soon, my talent \u{300A}Calm Thinking\u{300B} was activated and brought back some composure."
+			),
+			"Soon, my talent \u{300A}Calm Thinking\u{300B} was activated and brought back some composure."
+		);
+	}
+
+	#[aidoku_test]
+	fn a_scene_separator_of_two_different_notes_stays() {
+		let separator = "\"\u{266A} \u{266B} \\~\"";
+		assert_eq!(strip(separator), separator);
+	}
+
+	#[aidoku_test]
+	fn a_diacritic_name_in_prose_does_not_frame() {
+		let line = "He asked, Ki\u{1EC1}u, before leaving.";
+		assert_eq!(strip(line), line);
+	}
+
+	#[aidoku_test]
+	fn a_frame_whose_left_mark_is_the_line_prefix_is_read() {
+		assert_eq!(
+			strip("* N\u{43E}v\u{435}light * The gate opened."),
+			"The gate opened."
+		);
+	}
+
+	#[aidoku_test]
+	fn a_frame_is_read_even_when_another_pass_edited_the_body() {
+		assert_eq!(
+			strip("* N\u{43E}v\u{435}light * The gate opened. Read frewebnovel.com now."),
+			"The gate opened."
+		);
+	}
+
+	#[aidoku_test]
+	fn a_second_parenthesis_after_a_framed_credit_stays() {
+		assert_eq!(
+			strip("She read # N\u{43E}v\u{435}light # (Official version) (again) before bed."),
+			"She read (again) before bed."
+		);
+	}
+
+	#[aidoku_test]
+	fn a_markdown_link_keeps_its_sentence() {
+		let line = "She checked the [guild notice](https://example.com) before leaving.";
+		assert_eq!(strip(line), line);
+	}
+
+	#[aidoku_test]
+	fn a_glued_styled_credit_after_a_period_keeps_the_sentence() {
+		assert_eq!(
+			strip(
+				"The rumbling sounded different from before\\.\
+				 \u{1D65B}\u{1D45F}\u{1D452}\u{1D638}\u{1D5EF}\u{1D62F}\u{1D5FC}\u{1D603}\u{1D484}\u{1D490}"
+			),
+			"The rumbling sounded different from before\\."
+		);
+	}
+
+	#[aidoku_test]
+	fn a_nine_letter_extension_is_not_a_host() {
+		let line = "New novel chapters are published on novelbuddy.insurance";
+		assert_eq!(strip(line), line);
+	}
+
+	#[aidoku_test]
+	fn an_eight_letter_extension_is_a_host() {
+		assert_eq!(strip("Read at novelbuddy.online"), "");
+		assert_eq!(strip("Read at novelbuddy.services"), "");
+	}
+
+	#[aidoku_test]
+	fn a_glued_styled_credit_keeps_its_prose() {
+		assert_eq!(
+			strip(
+				"The gate opened\\.\
+				 \u{1D4F7}\u{1D4F8}\u{1D4FF}\u{1D4EE}\u{1D4F5}"
+			),
+			"The gate opened\\."
+		);
+		assert_eq!(
+			strip(
+				"This content is taken from fr\\(e\\)ewebn\\(o\\)vel\\.\
+				 \u{1D4EC}\u{1D4F8}\u{1D4F6}"
+			),
+			""
+		);
+	}
+
+	#[aidoku_test]
+	fn a_raw_dot_address_takes_its_sentence() {
+		assert_eq!(strip("Read freewebnovel.\u{1D4EC}\u{1D4F8}\u{1D4F6}"), "");
+	}
+
+	#[aidoku_test]
+	fn a_link_destination_keeps_its_sentence_whatever_the_candidate() {
+		let www = "She checked the [guild notice](https://www.example.com) before leaving.";
+		assert_eq!(strip(www), www);
+		let path =
+			"She checked the [guild notice](https://example.com/chapter.html) before leaving.";
+		assert_eq!(strip(path), path);
+		let bare = "See example.com for more.";
+		assert_eq!(strip(bare), "");
+	}
+
+	#[aidoku_test]
+	fn a_destination_with_parens_inside_keeps_its_sentence() {
+		let inner = "She checked [notice](https://example.com/(folder)/subdomain.example.com) before leaving.";
+		assert_eq!(strip(inner), inner);
+		let nested = "She checked [notice](https://example.com/(folder.name/subdomain.example.com)) before leaving.";
+		assert_eq!(strip(nested), nested);
+	}
+
+	#[aidoku_test]
+	fn a_destination_with_unbalanced_parens_keeps_its_credit() {
+		let closed = "[title](see (https://freweovel.com))";
+		assert_eq!(strip(closed), closed);
+		let unclosed = "[title](see (https://freweovel.com)";
+		assert_eq!(strip(unclosed), unclosed);
+	}
+
+	#[aidoku_test]
+	fn a_retry_that_leaves_only_a_marker_drops_the_line() {
+		assert_eq!(
+			strip("> * Read frewebnovel.com now. N\u{43E}v\u{435}l *"),
+			""
+		);
+	}
+
+	#[aidoku_test]
+	fn a_dash_or_middle_dot_frame_keeps_the_name() {
+		let em = "He met \u{2014} Ki\u{1EC1}u \u{2014} at the gate that morning, waiting.";
+		assert_eq!(strip(em), em);
+		let hy = "He met - Ki\u{1EC1}u - at the gate that morning, waiting.";
+		assert_eq!(strip(hy), hy);
+		let mid = "He met \u{B7} Ki\u{1EC1}u \u{B7} at the gate that morning, waiting.";
+		assert_eq!(strip(mid), mid);
 	}
 
 	#[aidoku_test]

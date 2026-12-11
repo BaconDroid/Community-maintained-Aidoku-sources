@@ -10,9 +10,10 @@ history) lives there, not here.
 
 ---
 
-The watermark detector for `en.chikari` and `en.novelbuddy`, watermark-only: both
-`watermark.rs` copies stay byte-identical, and every rule is stated in this body,
-the French mirror of issue #63.
+The watermark detector for `en.chikari`, `en.novelbuddy` and (on this fork)
+`en.novelarchive`, watermark-only: the three `watermark.rs` copies stay
+byte-identical, and every rule is stated in this body, the French mirror of
+issue #63.
 
 Three detections carry the pass, in this order: **URL**, **spelled credit**,
 **foreign word**. Each reads a run outward from its own ends and removes it in
@@ -708,7 +709,9 @@ Implemented in PR #65, merged into `pr/chikari-watermark-v5` as
 0 misses), 9 real chikari/NovelBuddy lines removed surgically;
 fmt/clippy wasm32 `-D warnings`/package/verify green on en.chikari
 **and** en.novelbuddy, whose `watermark.rs` ships byte-identical
-(sha256 `ba0f04ff69c9`).
+(sha256 `2bd3481d2dcf`, rule 3's ratio with its one-letter slack).
+`en.novelarchive` takes the same file on this fork; upstream's own copy
+is what the upstream PR carries, so the two differ there by design.
 Sourcery review (4 comments) addressed in `8b172c1b` and `cbba12fe`.
 CodeRabbit round 1 (3 comments) answered in `70b30e5b`/`0d1cc040`: the
 extended-Latin foreign-count carve-out was replaced by the sentence-mark
