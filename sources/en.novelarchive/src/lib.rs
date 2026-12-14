@@ -114,6 +114,11 @@ impl Source for NovelArchive {
 		if needs_chapters {
 			let mut chapters = novel.chapters();
 			let mirrors = mirror_chapters(&manga.key);
+			let mirrors = if settings::hide_secondary_sources() {
+				helpers::without_listed_numbers(mirrors, &chapters)
+			} else {
+				mirrors
+			};
 			if !mirrors.is_empty() {
 				for chapter in &mut chapters {
 					chapter.scanlators = Some(vec!["Novel Archive".into()]);

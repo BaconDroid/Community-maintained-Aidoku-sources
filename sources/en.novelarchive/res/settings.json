@@ -18,6 +18,23 @@
 	},
 	{
 		"type": "group",
+		"title": "Chapters",
+		"footer": "Mirrors carry extra copies of the archive's chapters. With this on, a mirror's copy is only listed for a chapter number the archive's own list does not carry; the archive's copy wins when both have it.",
+		"items": [
+			{
+				"type": "switch",
+				"key": "hideSecondarySources",
+				"title": "Hide Secondary Sources",
+				"subtitle": "Drop a mirror's chapter when Novel Archive lists the same chapter number",
+				"default": true,
+				"refreshes": [
+					"content"
+				]
+			}
+		]
+	},
+	{
+		"type": "group",
 		"title": "Experimental",
 		"items": [
 			{
