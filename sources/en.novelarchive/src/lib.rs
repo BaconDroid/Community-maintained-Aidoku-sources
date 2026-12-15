@@ -137,33 +137,23 @@ impl Source for NovelArchive {
 		let novel = get::<NovelDetails>(&format!("{API_URL}/{}", manga.key))?.novel;
 		if needs_chapters {
 			let mut chapters = novel.chapters();
-			let hide_mtl = settings::hide_mtl();
-			if hide_mtl {
+			let preferred = novel.preferred_source();
+			let hide_secondary = settings::hide_secondary_sources();
+			if settings::hide_mtl() {
 				mtl::retain_chapters(&mut chapters);
 			}
-			let mirrors = mirror_chapters(&manga.key);
-			let mirrors = if hide_mtl {
-				mirrors
-					.into_iter()
-					.filter(|(chapter, _)| {
-						chapter
-							.title
-							.as_deref()
-							.is_none_or(|title| !mtl::mentions_mtl(title))
-					})
-					.collect()
-			} else {
-				mirrors
-			};
-			let mirrors: Vec<Chapter> = if settings::hide_secondary_sources() {
-				match novel.preferred_source() {
-					Some(preferred) => {
-						helpers::with_preferred_mirror(&mut chapters, mirrors, preferred)
-					}
-					None => helpers::without_listed_numbers(mirrors, &chapters),
+			let mirrors = mirror_chapters(&manga.key, preferred.filter(|_| hide_secondary));
+			let mut mirrors: Vec<Chapter> =
+				mirrors.into_iter().map(|(chapter, _)| chapter).collect();
+			if settings::hide_mtl() {
+				mtl::retain_chapters(&mut mirrors);
+			}
+			mirrors = match (hide_secondary, preferred) {
+				(true, Some(preferred)) if !mirrors.is_empty() => {
+					helpers::preferred_mirror(mirrors, preferred)
 				}
-			} else {
-				mirrors.into_iter().map(|(chapter, _)| chapter).collect()
+				(true, _) => Vec::new(),
+				(false, _) => mirrors,
 			};
 			if !mirrors.is_empty() {
 				for chapter in &mut chapters {
