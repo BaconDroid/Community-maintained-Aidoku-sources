@@ -1,6 +1,6 @@
 use crate::{
 	API_URL, BASE_URL, PAGE_SIZE, USER_AGENT,
-	models::{ErrorResponse, Genre, GenreList, MirrorChapterList, MirrorList, NovelList},
+	models::{ErrorResponse, Genre, GenreList, Mirror, MirrorChapterList, MirrorList, NovelList},
 	settings,
 };
 use aidoku::{
@@ -203,69 +203,16 @@ pub fn leading_chapter_number(name: &str) -> Option<(f32, &str)> {
 	Some((number, title.trim_end()))
 }
 
-pub fn without_listed_numbers(
-	mirrors: Vec<(Chapter, Option<f32>)>,
-	own: &[Chapter],
-) -> Vec<Chapter> {
-	let mut listed: Vec<f32> = own
-		.iter()
-		.filter_map(|chapter| chapter.chapter_number)
-		.collect();
-	listed.sort_by(f32::total_cmp);
-	mirrors
-		.into_iter()
-		.filter_map(|(mirror, printed)| {
-			let duplicate = printed.is_some_and(|number| {
-				listed
-					.binary_search_by(|probe| probe.total_cmp(&number))
-					.is_ok()
-			});
-			(!duplicate).then_some(mirror)
-		})
-		.collect()
-}
-
-pub fn with_preferred_mirror(
-	own: &mut Vec<Chapter>,
-	mirrors: Vec<(Chapter, Option<f32>)>,
-	preferred: &str,
-) -> Vec<Chapter> {
+pub fn preferred_mirror(mirrors: Vec<Chapter>, preferred: &str) -> Vec<Chapter> {
 	let prefix = format!("{preferred}:");
-	let is_preferred = |chapter: &Chapter| chapter.key.starts_with(prefix.as_str());
-	let mut covered: Vec<f32> = mirrors
-		.iter()
-		.filter(|(chapter, _)| is_preferred(chapter))
-		.filter_map(|(_, printed)| *printed)
-		.collect();
-	covered.sort_by(f32::total_cmp);
-	own.retain(|chapter| {
-		chapter.chapter_number.is_none_or(|number| {
-			covered
-				.binary_search_by(|probe| probe.total_cmp(&number))
-				.is_err()
-		})
-	});
-	let mut listed: Vec<f32> = own
-		.iter()
-		.filter_map(|chapter| chapter.chapter_number)
-		.chain(covered.iter().copied())
-		.collect();
-	listed.sort_by(f32::total_cmp);
 	mirrors
 		.into_iter()
-		.filter_map(|(chapter, printed)| {
-			let duplicate = printed.is_some_and(|number| {
-				listed
-					.binary_search_by(|probe| probe.total_cmp(&number))
-					.is_ok()
-			});
-			(is_preferred(&chapter) || !duplicate).then_some(chapter)
-		})
+		.filter(|chapter| chapter.key.starts_with(prefix.as_str()))
 		.collect()
 }
 
 // Mirrors are extra: when their list is slow or fails, the site's own chapters still load.
-pub fn mirror_chapters(id: &str) -> Vec<(Chapter, Option<f32>)> {
+pub fn mirror_chapters(id: &str, only: Option<&str>) -> Vec<(Chapter, Option<f32>)> {
 	let chapters = || -> Result<Vec<(Chapter, Option<f32>)>> {
 		// The list can hang for half a minute before a 504.
 		let list: MirrorList = parse(
@@ -273,15 +220,19 @@ pub fn mirror_chapters(id: &str) -> Vec<(Chapter, Option<f32>)> {
 				.timeout(8.0)
 				.send()?,
 		)?;
+		let sources: Vec<Mirror> = list
+			.sources
+			.into_iter()
+			.filter(|m| only.is_none_or(|want| m.id == want))
+			.collect();
 		let mut requests = Vec::new();
-		for mirror in &list.sources {
+		for mirror in &sources {
 			requests.push(request(format!(
 				"{API_URL}/{id}/sources/{}/chapters",
 				mirror.id
 			))?);
 		}
-		Ok(list
-			.sources
+		Ok(sources
 			.iter()
 			.zip(Request::send_all(requests))
 			.filter_map(|(mirror, response)| {
@@ -300,103 +251,32 @@ pub fn mirror_chapters(id: &str) -> Vec<(Chapter, Option<f32>)> {
 
 #[cfg(test)]
 mod tests {
-	use super::{with_preferred_mirror, without_listed_numbers};
+	use super::preferred_mirror;
 	use aidoku::{Chapter, alloc::vec};
 	use aidoku_test::aidoku_test;
 
-	fn chapter(number: f32) -> Chapter {
-		Chapter {
-			chapter_number: Some(number),
-			..Default::default()
-		}
-	}
-
-	fn mirror(number: f32) -> (Chapter, Option<f32>) {
-		(chapter(number), Some(number))
-	}
-
 	#[aidoku_test]
-	fn a_mirror_copy_of_a_listed_number_is_dropped() {
-		let own = vec![chapter(1.0), chapter(2.0), chapter(3.0)];
-		let mirrors = vec![mirror(1.0), mirror(4.0), mirror(2.0), mirror(2.5)];
-		let kept = without_listed_numbers(mirrors, &own);
-		assert_eq!(kept.len(), 2);
-		assert_eq!(kept[0].chapter_number, Some(4.0));
-		assert_eq!(kept[1].chapter_number, Some(2.5));
-	}
-
-	#[aidoku_test]
-	fn a_mirror_number_from_its_own_position_does_not_drop_it() {
-		let own = vec![chapter(1.0)];
-		let mirrors = vec![(chapter(1.0), None)];
-		let kept = without_listed_numbers(mirrors, &own);
-		assert_eq!(kept.len(), 1);
-		assert_eq!(kept[0].chapter_number, Some(1.0));
-	}
-
-	#[aidoku_test]
-	fn the_preferred_mirror_replaces_its_listed_numbers() {
-		let mut own = vec![chapter(1.0), chapter(2.0), chapter(3.0)];
+	fn only_the_preferred_mirror_survives() {
 		let mirrors = vec![
-			(
-				Chapter {
-					key: "fucknovelpia:2".into(),
-					chapter_number: Some(2.0),
-					..Default::default()
-				},
-				Some(2.0),
-			),
-			(
-				Chapter {
-					key: "novelfire:2".into(),
-					chapter_number: Some(2.0),
-					..Default::default()
-				},
-				Some(2.0),
-			),
-			(
-				Chapter {
-					key: "fucknovelpia:4".into(),
-					chapter_number: Some(4.0),
-					..Default::default()
-				},
-				Some(4.0),
-			),
-			(
-				Chapter {
-					key: "novelfire:5".into(),
-					chapter_number: Some(5.0),
-					..Default::default()
-				},
-				Some(5.0),
-			),
+			Chapter {
+				key: "fucknovelpia:2".into(),
+				chapter_number: Some(2.0),
+				..Default::default()
+			},
+			Chapter {
+				key: "novelfire:2".into(),
+				chapter_number: Some(2.0),
+				..Default::default()
+			},
+			Chapter {
+				key: "fucknovelpia:4".into(),
+				chapter_number: Some(4.0),
+				..Default::default()
+			},
 		];
-		let kept = with_preferred_mirror(&mut own, mirrors, "fucknovelpia");
-		assert_eq!(own.len(), 2);
-		assert_eq!(own[0].chapter_number, Some(1.0));
-		assert_eq!(own[1].chapter_number, Some(3.0));
-		assert_eq!(kept.len(), 3);
+		let kept = preferred_mirror(mirrors, "fucknovelpia");
+		assert_eq!(kept.len(), 2);
 		assert_eq!(kept[0].key, "fucknovelpia:2");
 		assert_eq!(kept[1].key, "fucknovelpia:4");
-		assert_eq!(kept[2].key, "novelfire:5");
-	}
-
-	#[aidoku_test]
-	fn a_mirror_chapter_without_a_number_stays() {
-		let own = vec![chapter(1.0)];
-		let whole = Chapter {
-			chapter_number: None,
-			title: Some("Prologue".into()),
-			url: Some("https://example.test/chapter-1".into()),
-			..Default::default()
-		};
-		let kept = without_listed_numbers(vec![(whole, None), mirror(1.0)], &own);
-		assert_eq!(kept.len(), 1);
-		assert_eq!(kept[0].chapter_number, None);
-		assert_eq!(kept[0].title.as_deref(), Some("Prologue"));
-		assert_eq!(
-			kept[0].url.as_deref(),
-			Some("https://example.test/chapter-1")
-		);
 	}
 }

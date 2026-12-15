@@ -33,8 +33,6 @@ pub struct Novel {
 	chapter_names: Vec<String>, // Only the details endpoint fills it.
 	updated_at: Option<String>,
 	#[serde(default)]
-	has_image_chapters: bool,
-	#[serde(default)]
 	preferred_source: Option<String>,
 }
 
@@ -160,9 +158,8 @@ impl Novel {
 	}
 
 	pub fn preferred_source(&self) -> Option<&str> {
-		self.has_image_chapters
-			.then_some(self.preferred_source.as_deref())
-			.flatten()
+		self.preferred_source
+			.as_deref()
 			.filter(|source| !source.is_empty())
 	}
 
