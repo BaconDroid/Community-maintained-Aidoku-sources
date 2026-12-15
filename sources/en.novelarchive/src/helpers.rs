@@ -203,9 +203,16 @@ fn leading_chapter_number(name: &str) -> Option<(f32, &str)> {
 	Some((number, title.trim_end()))
 }
 
+// The number a name prints, when it prints one.
+pub fn title_number(name: &str) -> Option<f32> {
+	leading_chapter_number(name.trim()).map(|(number, _)| number)
+}
+
 // A mirror's copy of a number the archive's own list carries is a second entry
-// for the same chapter, so the archive's copy stands for it.
-pub fn without_listed_numbers(mirrors: Vec<Chapter>, own: &[Chapter]) -> Vec<Chapter> {
+// for the same chapter, so the archive's copy stands for it. Only a number read
+// from the mirror's title speaks the archive's numbering; a mirror's own
+// position is not that number, so it never suppresses a chapter.
+pub fn without_listed_numbers(mirrors: Vec<(Chapter, bool)>, own: &[Chapter]) -> Vec<Chapter> {
 	let mut listed: Vec<f32> = own
 		.iter()
 		.filter_map(|chapter| chapter.chapter_number)
@@ -213,19 +220,21 @@ pub fn without_listed_numbers(mirrors: Vec<Chapter>, own: &[Chapter]) -> Vec<Cha
 	listed.sort_by(f32::total_cmp);
 	mirrors
 		.into_iter()
-		.filter(|mirror| {
-			mirror.chapter_number.is_none_or(|number| {
-				listed
-					.binary_search_by(|probe| probe.total_cmp(&number))
-					.is_err()
-			})
+		.filter_map(|(mirror, numbered)| {
+			let duplicate = numbered
+				&& mirror.chapter_number.is_some_and(|number| {
+					listed
+						.binary_search_by(|probe| probe.total_cmp(&number))
+						.is_ok()
+				});
+			(!duplicate).then_some(mirror)
 		})
 		.collect()
 }
 
 // Mirrors are extra: when their list is slow or fails, the site's own chapters still load.
-pub fn mirror_chapters(id: &str) -> Vec<Chapter> {
-	let chapters = || -> Result<Vec<Chapter>> {
+pub fn mirror_chapters(id: &str) -> Vec<(Chapter, bool)> {
+	let chapters = || -> Result<Vec<(Chapter, bool)>> {
 		// The list can hang for half a minute before a 504.
 		let list: MirrorList = parse(
 			request(format!("{API_URL}/{id}/sources"))?
@@ -270,10 +279,14 @@ mod tests {
 		}
 	}
 
+	fn mirror(number: f32) -> (Chapter, bool) {
+		(chapter(number), true)
+	}
+
 	#[aidoku_test]
 	fn a_mirror_copy_of_a_listed_number_is_dropped() {
 		let own = vec![chapter(1.0), chapter(2.0), chapter(3.0)];
-		let mirrors = vec![chapter(1.0), chapter(4.0), chapter(2.5)];
+		let mirrors = vec![mirror(1.0), mirror(4.0), mirror(2.0), mirror(2.5)];
 		let kept = without_listed_numbers(mirrors, &own);
 		assert_eq!(kept.len(), 2);
 		assert_eq!(kept[0].chapter_number, Some(4.0));
@@ -281,17 +294,30 @@ mod tests {
 	}
 
 	#[aidoku_test]
-	fn a_mirror_chapter_without_a_number_stays() {
+	fn a_mirror_number_from_its_own_position_does_not_drop_it() {
 		let own = vec![chapter(1.0)];
-		let mirrors = vec![
-			Chapter {
-				chapter_number: None,
-				..Default::default()
-			},
-			chapter(1.0),
-		];
+		let mirrors = vec![(chapter(1.0), false)];
 		let kept = without_listed_numbers(mirrors, &own);
 		assert_eq!(kept.len(), 1);
+		assert_eq!(kept[0].chapter_number, Some(1.0));
+	}
+
+	#[aidoku_test]
+	fn a_mirror_chapter_without_a_number_stays() {
+		let own = vec![chapter(1.0)];
+		let whole = Chapter {
+			chapter_number: None,
+			title: Some("Prologue".into()),
+			url: Some("https://example.test/chapter-1".into()),
+			..Default::default()
+		};
+		let kept = without_listed_numbers(vec![(whole, true), mirror(1.0)], &own);
+		assert_eq!(kept.len(), 1);
 		assert_eq!(kept[0].chapter_number, None);
+		assert_eq!(kept[0].title.as_deref(), Some("Prologue"));
+		assert_eq!(
+			kept[0].url.as_deref(),
+			Some("https://example.test/chapter-1")
+		);
 	}
 }
