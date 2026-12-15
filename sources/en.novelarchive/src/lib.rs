@@ -139,13 +139,14 @@ impl Source for NovelArchive {
 			let mut chapters = novel.chapters();
 			let preferred = novel.preferred_source();
 			let hide_secondary = settings::hide_secondary_sources();
-			if settings::hide_mtl() {
+			let hide_mtl = settings::hide_mtl();
+			if hide_mtl {
 				mtl::retain_chapters(&mut chapters);
 			}
 			let mirrors = mirror_chapters(&manga.key, preferred.filter(|_| hide_secondary));
 			let mut mirrors: Vec<Chapter> =
 				mirrors.into_iter().map(|(chapter, _)| chapter).collect();
-			if settings::hide_mtl() {
+			if hide_mtl {
 				mtl::retain_chapters(&mut mirrors);
 			}
 			mirrors = match (hide_secondary, preferred) {
