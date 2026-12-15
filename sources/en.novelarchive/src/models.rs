@@ -35,7 +35,7 @@ pub struct Novel {
 	#[serde(default)]
 	has_image_chapters: bool,
 	#[serde(default)]
-	preferred_source: String,
+	preferred_source: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -161,7 +161,8 @@ impl Novel {
 
 	pub fn preferred_source(&self) -> Option<&str> {
 		self.has_image_chapters
-			.then_some(self.preferred_source.as_str())
+			.then_some(self.preferred_source.as_deref())
+			.flatten()
 			.filter(|source| !source.is_empty())
 	}
 
