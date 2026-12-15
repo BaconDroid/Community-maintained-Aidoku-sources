@@ -119,7 +119,12 @@ impl Source for NovelArchive {
 			}
 			let mirrors = mirror_chapters(&manga.key);
 			let mut mirrors: Vec<Chapter> = if settings::hide_secondary_sources() {
-				helpers::without_listed_numbers(mirrors, &chapters)
+				match novel.preferred_source() {
+					Some(preferred) => {
+						helpers::with_preferred_mirror(&mut chapters, mirrors, preferred)
+					}
+					None => helpers::without_listed_numbers(mirrors, &chapters),
+				}
 			} else {
 				mirrors.into_iter().map(|(chapter, _)| chapter).collect()
 			};
