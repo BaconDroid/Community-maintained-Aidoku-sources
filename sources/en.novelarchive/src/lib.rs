@@ -32,6 +32,30 @@ const FEED_SIZE: i32 = 50;
 
 struct NovelArchive;
 
+fn archive_chapter_text(manga_key: &str, mirror: &str, chapter: &Chapter) -> Result<String> {
+	let Some(number) = chapter.chapter_number else {
+		bail!("This chapter has no text on Novel Archive yet");
+	};
+	let novel = get::<NovelDetails>(&format!("{API_URL}/{manga_key}"))?.novel;
+	if novel.preferred_source() != Some(mirror) {
+		bail!("This chapter has no text on Novel Archive yet");
+	}
+	let Some(key) = novel
+		.chapters()
+		.into_iter()
+		.find(|own| own.chapter_number == Some(number))
+		.map(|own| own.key)
+	else {
+		bail!("This chapter has no text on Novel Archive yet");
+	};
+	Ok(to_markdown(
+		&get::<ChapterResponse>(&format!("{API_URL}/{manga_key}/chapters/{key}?prefetch=1"))?
+			.chapter
+			.content
+			.unwrap_or_default(),
+	))
+}
+
 impl Source for NovelArchive {
 	fn new() -> Self {
 		Self
@@ -118,14 +142,29 @@ impl Source for NovelArchive {
 				mtl::retain_chapters(&mut chapters);
 			}
 			let mirrors = mirror_chapters(&manga.key);
-			let mut mirrors: Vec<Chapter> = if settings::hide_secondary_sources() {
-				helpers::without_listed_numbers(mirrors, &chapters)
+			let mirrors = if hide_mtl {
+				mirrors
+					.into_iter()
+					.filter(|(chapter, _)| {
+						chapter
+							.title
+							.as_deref()
+							.is_none_or(|title| !mtl::mentions_mtl(title))
+					})
+					.collect()
+			} else {
+				mirrors
+			};
+			let mirrors: Vec<Chapter> = if settings::hide_secondary_sources() {
+				match novel.preferred_source() {
+					Some(preferred) => {
+						helpers::with_preferred_mirror(&mut chapters, mirrors, preferred)
+					}
+					None => helpers::without_listed_numbers(mirrors, &chapters),
+				}
 			} else {
 				mirrors.into_iter().map(|(chapter, _)| chapter).collect()
 			};
-			if hide_mtl {
-				mtl::retain_chapters(&mut mirrors);
-			}
 			if !mirrors.is_empty() {
 				for chapter in &mut chapters {
 					chapter.scanlators = Some(vec!["Novel Archive".into()]);
@@ -150,14 +189,19 @@ impl Source for NovelArchive {
 
 	fn get_page_list(&self, manga: Manga, chapter: Chapter) -> Result<Vec<Page>> {
 		let text = match chapter.key.split_once(':') {
-			Some((mirror, number)) => to_markdown(
-				&get::<MirrorChapterText>(&format!(
+			Some((mirror, number)) => {
+				let mirror_text = get::<MirrorChapterText>(&format!(
 					"{API_URL}/{}/sources/{mirror}/chapters/{number}",
 					manga.key
-				))?
-				.content_html
-				.unwrap_or_default(),
-			),
+				))
+				.map(|data| to_markdown(&data.content_html.unwrap_or_default()))
+				.unwrap_or_default();
+				if mirror_text.is_empty() {
+					archive_chapter_text(&manga.key, mirror, &chapter)?
+				} else {
+					mirror_text
+				}
+			}
 			// The archive's own copies are plain text, which the site prints as is.
 			None => to_markdown(
 				&get::<ChapterResponse>(&format!(
