@@ -1,6 +1,6 @@
 use crate::{
 	BASE_URL,
-	helpers::{chapter_url, content_rating, genres, number_and_title},
+	helpers::{chapter_url, content_rating, genres, leading_chapter_number, number_and_title},
 };
 use aidoku::{
 	Chapter, Manga, MangaStatus, MangaWithChapter,
@@ -107,23 +107,25 @@ pub struct MirrorChapterText {
 
 impl MirrorChapter {
 	// `number` addresses the mirror's copy; the title, when it has one, carries the real chapter number.
-	pub fn into_chapter(self, novel: &str, mirror: &Mirror) -> Chapter {
-		let (number, title) = number_and_title(
-			self.title.as_deref().unwrap_or_default(),
-			self.number as f32,
-		);
-		Chapter {
-			key: format!("{}:{}", mirror.id, self.number),
-			title,
-			chapter_number: Some(number),
-			url: Some(format!(
-				"{}&source={}",
-				chapter_url(novel, self.number),
-				mirror.id
-			)),
-			scanlators: Some(vec![mirror.name()]),
-			..Default::default()
-		}
+	pub fn into_chapter(self, novel: &str, mirror: &Mirror) -> (Chapter, Option<f32>) {
+		let name = self.title.as_deref().unwrap_or_default();
+		let printed = leading_chapter_number(name.trim()).map(|(number, _)| number);
+		let (number, title) = number_and_title(name, self.number as f32);
+		(
+			Chapter {
+				key: format!("{}:{}", mirror.id, self.number),
+				title,
+				chapter_number: Some(number),
+				url: Some(format!(
+					"{}&source={}",
+					chapter_url(novel, self.number),
+					mirror.id
+				)),
+				scanlators: Some(vec![mirror.name()]),
+				..Default::default()
+			},
+			printed,
+		)
 	}
 }
 
