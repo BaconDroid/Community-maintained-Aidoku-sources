@@ -142,37 +142,41 @@ impl Source for NovelArchive {
 			if hide_mtl {
 				mtl::retain_chapters(&mut chapters);
 			}
-			let preferred = novel
-				.preferred_source()
-				.filter(|_| sources != settings::ChapterSources::Default);
-			let mirrors = mirror_chapters(&manga.key, preferred);
+			let preferred = novel.preferred_source();
+			let mirrors = match (sources, preferred) {
+				(settings::ChapterSources::Default, _) => mirror_chapters(&manga.key, None),
+				(_, Some(preferred)) => mirror_chapters(&manga.key, Some(preferred)),
+				(_, None) => Vec::new(),
+			};
 			let mut mirrors: Vec<Chapter> =
 				mirrors.into_iter().map(|(chapter, _)| chapter).collect();
 			if hide_mtl {
 				mtl::retain_chapters(&mut mirrors);
 			}
-			match (sources, mirrors.is_empty()) {
-				(settings::ChapterSources::Default, false) => {
-					for chapter in &mut chapters {
-						chapter.scanlators = Some(vec!["Novel Archive".into()]);
+			for chapter in &mut chapters {
+				chapter.scanlators = Some(vec!["Novel Archive".into()]);
+			}
+			match sources {
+				settings::ChapterSources::Default => {
+					if !mirrors.is_empty() {
+						chapters.extend(mirrors);
+						// Stable, so the site's own copy stays above a mirror's of the same number.
+						chapters.sort_by(|a, b| {
+							let number =
+								|chapter: &Chapter| chapter.chapter_number.unwrap_or_default();
+							number(b).total_cmp(&number(a))
+						});
 					}
-					chapters.extend(mirrors);
-					// Stable, so the site's own copy stays above a mirror's of the same number.
-					chapters.sort_by(|a, b| {
-						let number = |chapter: &Chapter| chapter.chapter_number.unwrap_or_default();
-						number(b).total_cmp(&number(a))
-					});
 				}
-				(settings::ChapterSources::PreferredSource, false) => {
+				settings::ChapterSources::PreferredSource => {
 					chapters = helpers::merge_sources(
 						helpers::preferred_mirror(mirrors, preferred.unwrap_or_default()),
 						chapters,
 					);
 				}
-				(settings::ChapterSources::Archive, _) => {
+				settings::ChapterSources::Archive => {
 					chapters = helpers::merge_sources(chapters, mirrors);
 				}
-				_ => {}
 			}
 			manga.chapters = Some(chapters);
 		}
