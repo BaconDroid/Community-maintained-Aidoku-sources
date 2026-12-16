@@ -211,6 +211,28 @@ pub fn preferred_mirror(mirrors: Vec<Chapter>, preferred: &str) -> Vec<Chapter> 
 		.collect()
 }
 
+pub fn merge_sources(mut priority: Vec<Chapter>, mut other: Vec<Chapter>) -> Vec<Chapter> {
+	let mut seen: Vec<f32> = priority
+		.iter()
+		.filter_map(|chapter| chapter.chapter_number)
+		.collect();
+	other.retain(|chapter| {
+		chapter.chapter_number.is_none_or(|number| {
+			if seen.contains(&number) {
+				return false;
+			}
+			seen.push(number);
+			true
+		})
+	});
+	priority.append(&mut other);
+	priority.sort_by(|a, b| {
+		let number = |chapter: &Chapter| chapter.chapter_number.unwrap_or_default();
+		number(b).total_cmp(&number(a))
+	});
+	priority
+}
+
 // Mirrors are extra: when their list is slow or fails, the site's own chapters still load.
 pub fn mirror_chapters(id: &str, only: Option<&str>) -> Vec<(Chapter, Option<f32>)> {
 	let chapters = || -> Result<Vec<(Chapter, Option<f32>)>> {
@@ -251,7 +273,7 @@ pub fn mirror_chapters(id: &str, only: Option<&str>) -> Vec<(Chapter, Option<f32
 
 #[cfg(test)]
 mod tests {
-	use super::preferred_mirror;
+	use super::{merge_sources, preferred_mirror};
 	use aidoku::{Chapter, alloc::vec};
 	use aidoku_test::aidoku_test;
 
@@ -278,5 +300,38 @@ mod tests {
 		assert_eq!(kept.len(), 2);
 		assert_eq!(kept[0].key, "fucknovelpia:2");
 		assert_eq!(kept[1].key, "fucknovelpia:4");
+	}
+
+	#[aidoku_test]
+	fn the_other_side_fills_what_the_priority_lacks() {
+		let archive = vec![
+			Chapter {
+				key: "1".into(),
+				chapter_number: Some(1.0),
+				..Default::default()
+			},
+			Chapter {
+				key: "2".into(),
+				chapter_number: Some(2.0),
+				..Default::default()
+			},
+		];
+		let mirror = vec![
+			Chapter {
+				key: "fucknovelpia:2".into(),
+				chapter_number: Some(2.0),
+				..Default::default()
+			},
+			Chapter {
+				key: "fucknovelpia:3".into(),
+				chapter_number: Some(3.0),
+				..Default::default()
+			},
+		];
+		let merged = merge_sources(archive, mirror);
+		assert_eq!(merged.len(), 3);
+		assert_eq!(merged[0].key, "fucknovelpia:3");
+		assert_eq!(merged[1].key, "2");
+		assert_eq!(merged[2].key, "1");
 	}
 }
