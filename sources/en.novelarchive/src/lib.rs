@@ -137,35 +137,42 @@ impl Source for NovelArchive {
 		let novel = get::<NovelDetails>(&format!("{API_URL}/{}", manga.key))?.novel;
 		if needs_chapters {
 			let mut chapters = novel.chapters();
-			let preferred = novel.preferred_source();
-			let hide_secondary = settings::hide_secondary_sources();
+			let sources = settings::chapter_sources();
 			let hide_mtl = settings::hide_mtl();
 			if hide_mtl {
 				mtl::retain_chapters(&mut chapters);
 			}
-			let mirrors = mirror_chapters(&manga.key, preferred.filter(|_| hide_secondary));
+			let preferred = novel
+				.preferred_source()
+				.filter(|_| sources != settings::ChapterSources::Default);
+			let mirrors = mirror_chapters(&manga.key, preferred);
 			let mut mirrors: Vec<Chapter> =
 				mirrors.into_iter().map(|(chapter, _)| chapter).collect();
 			if hide_mtl {
 				mtl::retain_chapters(&mut mirrors);
 			}
-			mirrors = match (hide_secondary, preferred) {
-				(true, Some(preferred)) if !mirrors.is_empty() => {
-					helpers::preferred_mirror(mirrors, preferred)
+			match (sources, mirrors.is_empty()) {
+				(settings::ChapterSources::Default, false) => {
+					for chapter in &mut chapters {
+						chapter.scanlators = Some(vec!["Novel Archive".into()]);
+					}
+					chapters.extend(mirrors);
+					// Stable, so the site's own copy stays above a mirror's of the same number.
+					chapters.sort_by(|a, b| {
+						let number = |chapter: &Chapter| chapter.chapter_number.unwrap_or_default();
+						number(b).total_cmp(&number(a))
+					});
 				}
-				(true, _) => Vec::new(),
-				(false, _) => mirrors,
-			};
-			if !mirrors.is_empty() {
-				for chapter in &mut chapters {
-					chapter.scanlators = Some(vec!["Novel Archive".into()]);
+				(settings::ChapterSources::PreferredSource, false) => {
+					chapters = helpers::merge_sources(
+						helpers::preferred_mirror(mirrors, preferred.unwrap_or_default()),
+						chapters,
+					);
 				}
-				chapters.extend(mirrors);
-				// Stable, so the site's own copy stays above a mirror's of the same number.
-				chapters.sort_by(|a, b| {
-					let number = |chapter: &Chapter| chapter.chapter_number.unwrap_or_default();
-					number(b).total_cmp(&number(a))
-				});
+				(settings::ChapterSources::Archive, _) => {
+					chapters = helpers::merge_sources(chapters, mirrors);
+				}
+				_ => {}
 			}
 			manga.chapters = Some(chapters);
 		}

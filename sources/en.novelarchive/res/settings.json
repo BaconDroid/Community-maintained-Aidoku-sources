@@ -19,14 +19,22 @@
 	{
 		"type": "group",
 		"title": "Chapters",
-		"footer": "Mirrors carry extra copies of the archive's chapters. With this on, a mirror's copy is only listed for a chapter number the archive's own list does not carry; the archive's copy wins when both have it. When the site names a preferred source for a novel, that source is shown instead, with the archive's chapters only where it has none.",
 		"items": [
 			{
-				"type": "switch",
-				"key": "hideSecondarySources",
-				"title": "Hide Secondary Sources",
-				"subtitle": "Drop a duplicate mirror chapter; show the preferred source when the site names one, the archive where it has none",
-				"default": true,
+				"type": "select",
+				"key": "chapterSources",
+				"title": "Chapter Sources",
+				"values": [
+					"default",
+					"preferredSource",
+					"archive"
+				],
+				"titles": [
+					"Default",
+					"Preferred Source",
+					"Archive"
+				],
+				"default": "preferredSource",
 				"refreshes": [
 					"content"
 				]
