@@ -145,6 +145,7 @@ impl Source for NovelArchive {
 			let preferred = novel.preferred_source();
 			let mirrors = match (sources, preferred) {
 				(settings::ChapterSources::Default, _) => mirror_chapters(&manga.key, None),
+				(settings::ChapterSources::ArchiveOnly, _) => Vec::new(),
 				(_, Some(preferred)) => mirror_chapters(&manga.key, Some(preferred)),
 				(_, None) => Vec::new(),
 			};
@@ -177,6 +178,7 @@ impl Source for NovelArchive {
 				settings::ChapterSources::Archive => {
 					chapters = helpers::merge_sources(chapters, mirrors);
 				}
+				settings::ChapterSources::ArchiveOnly => {}
 			}
 			manga.chapters = Some(chapters);
 		}

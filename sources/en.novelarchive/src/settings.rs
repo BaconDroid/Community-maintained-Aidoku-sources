@@ -26,12 +26,14 @@ pub enum ChapterSources {
 	Default,
 	PreferredSource,
 	Archive,
+	ArchiveOnly,
 }
 
 pub fn chapter_sources() -> ChapterSources {
 	match defaults_get::<String>("chapterSources").as_deref() {
 		Some("default") => ChapterSources::Default,
 		Some("archive") => ChapterSources::Archive,
+		Some("archiveOnly") => ChapterSources::ArchiveOnly,
 		_ => ChapterSources::PreferredSource,
 	}
 }
