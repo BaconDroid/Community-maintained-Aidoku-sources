@@ -212,18 +212,14 @@ pub fn preferred_mirror(mirrors: Vec<Chapter>, preferred: &str) -> Vec<Chapter> 
 }
 
 pub fn merge_sources(mut priority: Vec<Chapter>, mut other: Vec<Chapter>) -> Vec<Chapter> {
-	let mut seen: Vec<f32> = priority
+	let seen: Vec<f32> = priority
 		.iter()
 		.filter_map(|chapter| chapter.chapter_number)
 		.collect();
 	other.retain(|chapter| {
-		chapter.chapter_number.is_none_or(|number| {
-			if seen.contains(&number) {
-				return false;
-			}
-			seen.push(number);
-			true
-		})
+		chapter
+			.chapter_number
+			.is_none_or(|number| !seen.contains(&number))
 	});
 	priority.append(&mut other);
 	priority.sort_by(|a, b| {
