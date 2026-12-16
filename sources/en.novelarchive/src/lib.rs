@@ -1,9 +1,9 @@
 #![no_std]
 use aidoku::{
 	Chapter, DeepLinkHandler, DeepLinkResult, DynamicFilters, DynamicSettings, Filter, FilterValue,
-	GroupSetting, Home, HomeComponent, HomeComponentValue, HomeLayout, HomePartialResult, Listing,
-	ListingProvider, Manga, MangaPageResult, MultiSelectFilter, MultiSelectSetting, Page,
-	PageContent, Result, SelectFilter, Setting, Source,
+	GroupSetting, Home, HomeComponent, HomeComponentValue, HomeLayout, HomePartialResult,
+	ImageRequestProvider, Listing, ListingProvider, Manga, MangaPageResult, MultiSelectFilter,
+	MultiSelectSetting, Page, PageContent, PageContext, Result, SelectFilter, Setting, Source,
 	alloc::{String, Vec, vec},
 	helpers::string::PlainText,
 	imports::{net::Request, std::send_partial_result},
@@ -462,11 +462,22 @@ impl DeepLinkHandler for NovelArchive {
 	}
 }
 
+impl ImageRequestProvider for NovelArchive {
+	fn get_image_request(&self, url: String, _context: Option<PageContext>) -> Result<Request> {
+		Ok(Request::get(url)?
+			.header("User-Agent", USER_AGENT)
+			.header("Accept-Language", "en-US,en;q=0.9")
+			.header("Referer", BASE_URL)
+			.header("Origin", BASE_URL))
+	}
+}
+
 register_source!(
 	NovelArchive,
 	Home,
 	ListingProvider,
 	DynamicFilters,
 	DynamicSettings,
-	DeepLinkHandler
+	DeepLinkHandler,
+	ImageRequestProvider
 );
