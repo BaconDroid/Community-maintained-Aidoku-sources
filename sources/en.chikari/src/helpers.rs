@@ -136,23 +136,12 @@ pub fn list_url(
 		}
 	}
 	qs.push("content_rating", Some(&ratings.join(",")));
-	for filter in filters {
-		let FilterValue::MultiSelect {
-			id,
-			included,
-			excluded,
-		} = filter
-		else {
-			continue;
-		};
-		if id == "genres" {
-			for genre in included {
-				qs.push("genre", Some(genre));
-			}
-			for genre in excluded {
-				qs.push("genre_exclude", Some(genre));
-			}
-		}
+	let (genres_in, genres_ex) = multi_select(filters, "genres");
+	for genre in genres_in {
+		qs.push("genre", Some(genre));
+	}
+	for genre in genres_ex {
+		qs.push("genre_exclude", Some(genre));
 	}
 	Some(format!("{BASE_URL}/api/series?{qs}"))
 }
@@ -196,14 +185,7 @@ fn effective(
 	let mut values: Vec<&'static str> = if included.is_empty() {
 		all.to_vec()
 	} else {
-		included
-			.iter()
-			.filter_map(|value| {
-				all.iter()
-					.copied()
-					.find(|known| value.eq_ignore_ascii_case(known))
-			})
-			.collect()
+		crate::settings::known_values(included, all)
 	};
 	values.retain(|value| !excluded.iter().any(|e| e.eq_ignore_ascii_case(value)));
 	(!values.is_empty()).then_some(values)
@@ -482,33 +464,20 @@ pub fn chikari_path(url: &str) -> Option<&str> {
 pub fn valid_slug(value: &str) -> bool {
 	!value.is_empty()
 		&& value
-			.chars()
-			.all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+			.bytes()
+			.all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 pub fn valid_number(value: &str) -> bool {
-	let mut has_dot = false;
-	let mut digits = 0;
-	let mut fractional_digits = 0;
-	for byte in value.bytes() {
-		match byte {
-			b'0'..=b'9' => {
-				digits += 1;
-				if has_dot {
-					fractional_digits += 1;
-				}
-			}
-			b'.' if !has_dot && digits > 0 => has_dot = true,
-			_ => return false,
-		}
-	}
-	if digits == 0 || (has_dot && fractional_digits == 0) {
-		return false;
-	}
-	match value.parse::<f32>() {
-		Ok(number) => number.is_finite() && number > 0.0,
-		Err(_) => false,
-	}
+	let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
+	let digits = |part: &str| part.bytes().all(|b| b.is_ascii_digit());
+	!whole.is_empty()
+		&& digits(whole)
+		&& digits(fraction)
+		&& (!value.contains('.') || !fraction.is_empty())
+		&& value
+			.parse::<f32>()
+			.is_ok_and(|number| number.is_finite() && number > 0.0)
 }
 
 pub fn body_to_text(body: String) -> Result<String> {
@@ -524,13 +493,6 @@ pub fn apply_settings(filters: Vec<FilterValue>) -> Vec<FilterValue> {
 	let selected_types = crate::settings::type_filters();
 	let selected_status = crate::settings::status_filter();
 	let selected_ratings = crate::settings::content_rating_filter();
-	if hidden.is_empty()
-		&& selected_types.is_empty()
-		&& selected_status.is_empty()
-		&& selected_ratings.is_empty()
-	{
-		return filters;
-	}
 	let mut filters = filters;
 	if !hidden.is_empty() {
 		if let Some(FilterValue::MultiSelect {
