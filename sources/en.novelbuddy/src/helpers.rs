@@ -112,7 +112,6 @@ impl From<TitleListItem> for Manga {
 				genre_names.push(slug.into());
 			}
 		}
-		let content_rating = content_rating(item.is_adult, &genre_names);
 		let status = item
 			.status
 			.as_deref()
@@ -122,7 +121,7 @@ impl From<TitleListItem> for Manga {
 			title: item.name,
 			cover: item.cover,
 			url,
-			content_rating,
+			content_rating: content_rating(item.is_adult, &genre_names),
 			status,
 			..Default::default()
 		}
@@ -486,11 +485,7 @@ pub fn fetch_multi_status(
 					list_data
 						.items
 						.into_iter()
-						.filter(|item| {
-							item.status
-								.as_deref()
-								.is_some_and(|s| s.eq_ignore_ascii_case(status))
-						})
+						.filter(|item| keeps_status(item, core::slice::from_ref(status)))
 						.map(Manga::from),
 				);
 				any_has_next |= list_data.pagination.has_next;
