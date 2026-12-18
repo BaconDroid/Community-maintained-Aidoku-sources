@@ -488,12 +488,11 @@ pub fn body_to_text(body: String) -> Result<String> {
 	Ok(text)
 }
 
-pub fn apply_settings(filters: Vec<FilterValue>) -> Vec<FilterValue> {
+pub fn apply_settings(mut filters: Vec<FilterValue>) -> Vec<FilterValue> {
 	let hidden = crate::settings::hidden_genres();
 	let selected_types = crate::settings::type_filters();
 	let selected_status = crate::settings::status_filter();
 	let selected_ratings = crate::settings::content_rating_filter();
-	let mut filters = filters;
 	if !hidden.is_empty() {
 		if let Some(FilterValue::MultiSelect {
 			included, excluded, ..
