@@ -773,8 +773,10 @@ Upstream PR #960 is not
 touched (stays on `9ebf002d`). `2e8d508d` gives rule 3's ratio its one-letter
 slack (240-chapter corpus unchanged, both known misses closed); `43adae6f`
 puts the same detector on en.novelarchive, so the fork ships one
-`watermark.rs` (`61dedce93db10455`) and one `markdown.rs`
-(`2ed27e53b8e84b12`) across three sources; `0ff0e921` holds `![](...)` spans
+`watermark.rs` (`f0745b3255d9e627`) across three sources; `en.chikari` and
+`en.novelbuddy` share one `markdown.rs` (`e0b57a3798a7f092`), while
+`en.novelarchive` carries upstream's converter (`4f00f94e2122d78d`);
+`0ff0e921` holds `![](...)` spans
 out of the detector, so an image the site serves is never read as a credit and
 an image-only block comes back as its pictures, carried by fork PR #67.
 `812897b5` keeps the picture when a credit shared its line - the removal
