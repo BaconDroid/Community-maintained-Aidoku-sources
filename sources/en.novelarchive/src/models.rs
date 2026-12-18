@@ -34,8 +34,6 @@ pub struct Novel {
 	updated_at: Option<String>,
 	#[serde(default)]
 	preferred_source: Option<String>,
-	#[serde(default)]
-	has_image_chapters: bool,
 }
 
 #[derive(Deserialize)]
@@ -159,16 +157,6 @@ impl Novel {
 		&self.title
 	}
 
-	// Marks the version when the site flags images in its chapters, so two
-	// entries sharing a title do not look the same in lists and search.
-	fn display_title(&self) -> String {
-		let mut title = self.title.trim().to_string();
-		if self.has_image_chapters {
-			title.push_str(" [IMG]");
-		}
-		title
-	}
-
 	pub fn preferred_source(&self) -> Option<&str> {
 		self.preferred_source
 			.as_deref()
@@ -192,7 +180,7 @@ impl Novel {
 		Manga {
 			cover: self.cover(),
 			url: Some(format!("{BASE_URL}/novel?id={}", self.id)),
-			title: self.display_title(),
+			title: self.title.trim().into(),
 			authors: self
 				.author
 				.map(|author| author.trim().to_string())
@@ -262,7 +250,7 @@ impl From<Novel> for Manga {
 	fn from(novel: Novel) -> Self {
 		Manga {
 			cover: novel.cover(),
-			title: novel.display_title(),
+			title: novel.title.trim().into(),
 			content_rating: content_rating(&novel.genres),
 			key: novel.id,
 			..Default::default()
