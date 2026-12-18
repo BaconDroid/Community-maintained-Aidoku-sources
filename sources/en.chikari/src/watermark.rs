@@ -54,12 +54,8 @@ const SENTENCE_MIDS: &[char] = &[
 	'\u{00B7}',
 ];
 
-fn is_sentence_mid(ch: char) -> bool {
-	SENTENCE_MIDS.contains(&ch)
-}
-
 fn is_sentence_mark(ch: char) -> bool {
-	is_sentence_end(ch) || is_sentence_mid(ch)
+	is_sentence_end(ch) || SENTENCE_MIDS.contains(&ch)
 }
 
 const QUOTES: &[(char, char)] = &[
@@ -467,6 +463,12 @@ fn source_span(text: &[char], map: &[usize], from: usize, to: usize) -> (usize, 
 	(start, end)
 }
 
+fn foreign_letters(text: &[char]) -> usize {
+	text.iter()
+		.filter(|ch| ch.is_alphabetic() && !is_prose(**ch))
+		.count()
+}
+
 fn foreign_word(text: &[char], at: usize) -> Option<(usize, usize)> {
 	if at > 0 && text[at - 1].is_alphanumeric() {
 		return None;
@@ -479,10 +481,7 @@ fn foreign_word(text: &[char], at: usize) -> Option<(usize, usize)> {
 		return None;
 	}
 	let word = &text[at..end];
-	let foreign = word
-		.iter()
-		.filter(|ch| ch.is_alphabetic() && !is_prose(**ch))
-		.count();
+	let foreign = foreign_letters(word);
 	let letters = word.iter().filter(|ch| ch.is_alphabetic()).count();
 	let ascii = word.iter().filter(|ch| ch.is_ascii_alphabetic()).count();
 	let cjk = word
@@ -610,10 +609,7 @@ fn strip_foreign(line: &str) -> String {
 		line,
 		|plain, _, _| (0..plain.len()).find_map(|at| foreign_word(plain, at)),
 		|plain, _, _, start, end| {
-			let foreign = plain[start..end]
-				.iter()
-				.filter(|ch| ch.is_alphabetic() && !is_prose(**ch))
-				.count();
+			let foreign = foreign_letters(&plain[start..end]);
 			let (from, to) = sentence_span(plain, start);
 			let words = english_words_outside(plain, from, to, (start, end));
 			if foreign < MIN_FOREIGN || words <= 3 {
@@ -643,7 +639,7 @@ fn strip_spelled(line: &str) -> String {
 	)
 }
 
-pub fn first_site(plain: &[char], map: &[usize], source: &[char]) -> Option<(usize, usize)> {
+fn first_site(plain: &[char], map: &[usize], source: &[char]) -> Option<(usize, usize)> {
 	let mut kept: Vec<usize> = Vec::with_capacity(plain.len());
 	let mut view: Vec<char> = Vec::with_capacity(plain.len());
 	for (at, ch) in plain.iter().enumerate() {
@@ -704,11 +700,7 @@ fn dot_site(view: &[char], dot: usize) -> Option<(usize, usize, usize)> {
 	let mut start = dot;
 	while start > 0 {
 		let ch = view[start - 1];
-		let wrap = ch == '<'
-			|| ch == '>'
-			|| QUOTES
-				.iter()
-				.any(|(open, close)| ch == *open || ch == *close);
+		let wrap = matches!(ch, '<' | '>') || is_quote(ch);
 		if ch.is_whitespace() || ch == '.' || wrap {
 			break;
 		}
@@ -750,10 +742,7 @@ fn dot_site(view: &[char], dot: usize) -> Option<(usize, usize, usize)> {
 		end -= 1;
 	}
 	let y_len = end - first_at;
-	if y_len < MIN_SIDE && !(y_len == 2 && view.get(end) == Some(&'/')) {
-		return None;
-	}
-	if y_len > MAX_EXT {
+	if !(MIN_SIDE..=MAX_EXT).contains(&y_len) && !(y_len == 2 && view.get(end) == Some(&'/')) {
 		return None;
 	}
 	Some((start, dot, end))
@@ -890,6 +879,12 @@ fn is_exotic_mark(ch: char) -> bool {
 }
 
 fn framed(text: &[char]) -> Option<(usize, usize)> {
+	let skip_ws = |from: usize| {
+		from + text[from..]
+			.iter()
+			.take_while(|ch| ch.is_whitespace())
+			.count()
+	};
 	let mut at = 0;
 	while at < text.len() {
 		let mark = text[at];
@@ -897,68 +892,37 @@ fn framed(text: &[char]) -> Option<(usize, usize)> {
 			at += 1;
 			continue;
 		}
-		let mut left_end = at;
-		while left_end < text.len() && text[left_end] == mark {
-			left_end += 1;
-		}
-		let mut word_at = left_end;
-		while word_at < text.len() && text[word_at].is_whitespace() {
-			word_at += 1;
-		}
-		let word_end = (word_at..text.len())
-			.take_while(|&i| text[i].is_alphanumeric())
-			.last()
-			.map_or(word_at, |i| i + 1);
-		if word_end > word_at {
-			let word = &text[word_at..word_end];
-			let foreign = word
+		let left_end = at + text[at..].iter().take_while(|ch| **ch == mark).count();
+		let word_at = skip_ws(left_end);
+		let word_end = word_at
+			+ text[word_at..]
 				.iter()
-				.filter(|ch| ch.is_alphabetic() && !is_prose(**ch))
+				.take_while(|ch| ch.is_alphanumeric())
 				.count();
+		let frame = if word_end > word_at {
+			let word = &text[word_at..word_end];
+			let foreign = foreign_letters(word);
 			let ascii = word.iter().filter(|ch| ch.is_ascii_alphabetic()).count();
-			if foreign == 0 || ascii < foreign {
-				at = left_end;
-				continue;
-			}
-			let mut close_at = word_end;
-			while close_at < text.len() && text[close_at].is_whitespace() {
-				close_at += 1;
-			}
-			let Some(&close) = text.get(close_at) else {
-				at = left_end;
-				continue;
-			};
-			if !is_frame_mark(close) {
-				at = left_end;
-				continue;
-			}
-			if is_sentence_mark(mark) || is_sentence_mark(close) {
-				at = left_end;
-				continue;
-			}
-			let mut close_end = close_at;
-			while close_end < text.len() && text[close_end] == close {
-				close_end += 1;
-			}
+			let close_at = skip_ws(word_end);
+			(foreign > 0 && ascii >= foreign && !is_sentence_mark(mark))
+				.then(|| text.get(close_at).copied())
+				.flatten()
+				.filter(|close| is_frame_mark(*close) && !is_sentence_mark(*close))
+				.map(|close| (close_at, close))
+		} else if word_at > left_end && is_exotic_mark(mark) && text.get(word_at) == Some(&mark) {
+			Some((word_at, mark))
+		} else {
+			None
+		};
+		if let Some((close_at, close)) = frame {
+			let close_end = close_at
+				+ text[close_at..]
+					.iter()
+					.take_while(|ch| **ch == close)
+					.count();
 			return Some((at, close_end));
 		}
-		if word_at == left_end {
-			at = left_end;
-			continue;
-		}
-		let Some(&close) = text.get(word_at) else {
-			at = left_end;
-			continue;
-		};
-		if close != mark || !is_frame_mark(close) || !is_exotic_mark(mark) {
-			at = left_end;
-			continue;
-		}
-		let mut close_end = word_at;
-		while close_end < text.len() && text[close_end] == close {
-			close_end += 1;
-		}
-		return Some((at, close_end));
+		at = left_end;
 	}
 	None
 }
@@ -1021,41 +985,23 @@ fn release_images(view: &str, images: &[String]) -> String {
 }
 
 fn strip_lines(block: &str) -> String {
-	let lines: Vec<&str> = block.lines().collect();
 	let mut kept: Vec<String> = Vec::new();
-	for (at, line) in lines.iter().enumerate() {
+	for line in block.lines() {
 		let bytes = line.as_bytes();
 		let mut split = 0usize;
-		loop {
-			let start = split;
-			while split < bytes.len() && bytes[split] == b'>' {
-				split += 1;
+		while let Some(&byte) = bytes.get(split) {
+			match byte {
+				b'>' | b' ' => split += 1,
+				b'-' | b'*' | b'+' if bytes.get(split + 1) == Some(&b' ') => split += 1,
+				_ => break,
 			}
-			while split < bytes.len() && bytes[split] == b' ' {
-				split += 1;
-			}
-			if split > start {
-				continue;
-			}
-			if split + 1 < bytes.len()
-				&& matches!(bytes[split], b'-' | b'*' | b'+')
-				&& bytes[split + 1] == b' '
-			{
-				split += 1;
-				while split < bytes.len() && bytes[split] == b' ' {
-					split += 1;
-				}
-				continue;
-			}
-			break;
 		}
-		let (marker, body) = line.split_at(split);
-		let mut marker = marker;
+		let (mut marker, body) = line.split_at(split);
 		let mut cleaned = strip_framed(&strip_foreign(&strip_spelled(&strip_site(body))));
 		if cleaned == body {
 			let raw = strip_framed(line);
-			if raw == *line {
-				kept.push((*line).into());
+			if raw == line {
+				kept.push(line.into());
 				continue;
 			}
 			marker = "";
@@ -1069,7 +1015,7 @@ fn strip_lines(block: &str) -> String {
 				cleaned = framed;
 			}
 		}
-		let mut cleaned = String::from(cleaned.trim());
+		let cleaned = cleaned.trim();
 		if cleaned.is_empty()
 			|| !cleaned
 				.chars()
@@ -1077,11 +1023,11 @@ fn strip_lines(block: &str) -> String {
 		{
 			continue;
 		}
-		if line.ends_with("  ") && at + 1 < lines.len() {
-			cleaned.push_str("  ");
-		}
 		let mut joined = String::from(marker);
-		joined.push_str(&cleaned);
+		joined.push_str(cleaned);
+		if line.ends_with("  ") {
+			joined.push_str("  ");
+		}
 		kept.push(joined);
 	}
 	let mut out = kept.join("\n");
