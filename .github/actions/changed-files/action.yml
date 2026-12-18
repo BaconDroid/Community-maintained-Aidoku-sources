@@ -1,0 +1,22 @@
+name: Get changed files
+description: List added or modified files in the pull request as a JSON array.
+
+outputs:
+  added_modified:
+    description: JSON array of added or modified file paths.
+    value: ${{ steps.changed.outputs.added_modified }}
+
+runs:
+  using: composite
+  steps:
+    - name: List changed files
+      id: changed
+      shell: bash
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        BASE_REF: ${{ github.event.pull_request.base.ref }}
+      run: |
+        set -euo pipefail
+        git fetch --no-tags --depth=1 origin "$BASE_SHA" 2>/dev/null || git fetch --no-tags --depth=1 origin "$BASE_REF"
+        files="$(git diff --name-only --diff-filter=AM FETCH_HEAD HEAD | jq -R -s -c 'split("\n") | map(select(length > 0))')"
+        echo "added_modified=$files" >> "$GITHUB_OUTPUT"

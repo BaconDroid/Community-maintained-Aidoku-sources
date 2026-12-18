@@ -6,7 +6,7 @@ on:
     paths:
       - "sources/**"
       - "templates/**"
-      - ".github/actions/install-aidoku-cli/**"
+      - ".github/actions/**"
       - ".github/workflows/build.yaml"
 
 concurrency:
@@ -33,7 +33,7 @@ jobs:
           targets: wasm32-unknown-unknown
 
       - name: Cache rust stuff
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry/index
@@ -48,7 +48,7 @@ jobs:
       # push. One prepared target directory is cached instead, and each source
       # receives an ordinary copy of it before packaging.
       - name: Cache cargo target seed
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/aidoku-target-seed
           key: ${{ runner.os }}-target-seed-1.99.0-${{ hashFiles('**/Cargo.lock') }}
@@ -144,7 +144,7 @@ jobs:
           aidoku build staging/*.aix --output public --name "Aidoku Community Sources"
 
       - name: Deploy to GitHub Pages
-        uses: JamesIves/github-pages-deploy-action@v4.7.2
+        uses: JamesIves/github-pages-deploy-action@v4.9.0
         if: ${{ github.ref == 'refs/heads/main' }}
         with:
           branch: gh-pages
@@ -155,7 +155,7 @@ jobs:
           single-commit: true
 
       - name: Uploading packages as artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: packages
           path: public/sources/*.aix
