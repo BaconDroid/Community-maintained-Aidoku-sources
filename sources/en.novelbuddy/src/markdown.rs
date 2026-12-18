@@ -1,7 +1,6 @@
-//! Kept byte-identical with `sources/en.novelbuddy/src/markdown.rs` and, on this
-//! fork, `sources/en.novelarchive/src/markdown.rs`, and with the `watermark.rs`
-//! and `mtl.rs` beside it: the three sources are separate crates, so a change
-//! here belongs in all three copies.
+//! Kept byte-identical with `sources/en.novelbuddy/src/markdown.rs`, and with
+//! the `watermark.rs` and `mtl.rs` beside it: the two sources are separate
+//! crates, so a change here belongs in both copies.
 
 use aidoku::{
 	alloc::{String, Vec},

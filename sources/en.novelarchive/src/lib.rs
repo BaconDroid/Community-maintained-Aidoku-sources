@@ -18,7 +18,7 @@ mod settings;
 mod watermark;
 
 use helpers::{SearchParams, browse, get, listed_genres, mirror_chapters, parse, request};
-use markdown::to_markdown;
+use markdown::{html_to_markdown, paragraphs, with_watermark_hidden};
 use models::{ChapterResponse, MirrorChapterText, MirrorList, Novel, NovelDetails, NovelList};
 
 const BASE_URL: &str = "https://novelarchive.st";
@@ -48,7 +48,7 @@ fn archive_chapter_text(manga_key: &str, mirror: &str, chapter: &Chapter) -> Res
 	else {
 		bail!("This chapter has no text on Novel Archive yet");
 	};
-	Ok(to_markdown(
+	Ok(paragraphs(
 		&get::<ChapterResponse>(&format!("{API_URL}/{manga_key}/chapters/{key}?prefetch=1"))?
 			.chapter
 			.content
@@ -198,7 +198,7 @@ impl Source for NovelArchive {
 					"{API_URL}/{}/sources/{mirror}/chapters/{number}",
 					manga.key
 				))
-				.map(|data| to_markdown(&data.content_html.unwrap_or_default()))
+				.and_then(|data| html_to_markdown(&data.content_html.unwrap_or_default()))
 				.unwrap_or_default();
 				if mirror_text.is_empty() {
 					archive_chapter_text(&manga.key, mirror, &chapter)?
@@ -207,7 +207,7 @@ impl Source for NovelArchive {
 				}
 			}
 			// The archive's own copies are plain text, which the site prints as is.
-			None => to_markdown(
+			None => paragraphs(
 				&get::<ChapterResponse>(&format!(
 					"{API_URL}/{}/chapters/{}?prefetch=1",
 					manga.key, chapter.key
@@ -217,6 +217,7 @@ impl Source for NovelArchive {
 				.unwrap_or_default(),
 			),
 		};
+		let text = with_watermark_hidden(text);
 		if text.is_empty() {
 			bail!("This chapter has no text on Novel Archive yet");
 		}

@@ -12,8 +12,9 @@ history) lives there, not here.
 
 The watermark detector for `en.chikari`, `en.novelbuddy` and (on this fork)
 `en.novelarchive`, watermark-only: the three `watermark.rs` copies stay
-byte-identical, and so do their `markdown.rs` (the converter plus the plain-text
-branch); every rule is stated in this body, the French mirror of issue #63.
+byte-identical; `en.chikari` and `en.novelbuddy` also share a byte-identical
+`markdown.rs`, while `en.novelarchive` keeps upstream's simpler converter.
+Every rule is stated in this body, the French mirror of issue #63.
 
 Three detections carry the pass, in this order: **URL**, **spelled credit**,
 **foreign word**. Each reads a run outward from its own ends and removes it in
