@@ -143,24 +143,31 @@ impl Source for NovelArchive {
 				mtl::retain_chapters(&mut chapters);
 			}
 			let preferred = novel.preferred_source();
-			let mirrors = match (sources, preferred) {
+			let mut mirrors = match (sources, preferred) {
 				(settings::ChapterSources::Default, _) => mirror_chapters(&manga.key, None),
 				(settings::ChapterSources::ArchiveOnly, _) => Vec::new(),
 				(_, Some(preferred)) => mirror_chapters(&manga.key, Some(preferred)),
 				(_, None) => Vec::new(),
 			};
-			let mut mirrors: Vec<Chapter> =
-				mirrors.into_iter().map(|(chapter, _)| chapter).collect();
 			if hide_mtl {
-				mtl::retain_chapters(&mut mirrors);
+				mirrors.retain(|(chapter, _)| {
+					chapter
+						.title
+						.as_deref()
+						.is_none_or(|title| !mtl::mentions_mtl(title))
+				});
 			}
 			for chapter in &mut chapters {
 				chapter.scanlators = Some(vec!["Novel Archive".into()]);
 			}
+			let keyed = |chapter: Chapter| {
+				let number = chapter.chapter_number;
+				(chapter, number)
+			};
 			match sources {
 				settings::ChapterSources::Default => {
 					if !mirrors.is_empty() {
-						chapters.extend(mirrors);
+						chapters.extend(mirrors.into_iter().map(|(chapter, _)| chapter));
 						// Stable, so the site's own copy stays above a mirror's of the same number.
 						chapters.sort_by(|a, b| {
 							let number =
@@ -172,11 +179,12 @@ impl Source for NovelArchive {
 				settings::ChapterSources::PreferredSource => {
 					chapters = helpers::merge_sources(
 						helpers::preferred_mirror(mirrors, preferred.unwrap_or_default()),
-						chapters,
+						chapters.into_iter().map(keyed).collect(),
 					);
 				}
 				settings::ChapterSources::Archive => {
-					chapters = helpers::merge_sources(chapters, mirrors);
+					chapters =
+						helpers::merge_sources(chapters.into_iter().map(keyed).collect(), mirrors);
 				}
 				settings::ChapterSources::ArchiveOnly => {}
 			}

@@ -203,30 +203,33 @@ pub fn leading_chapter_number(name: &str) -> Option<(f32, &str)> {
 	Some((number, title.trim_end()))
 }
 
-pub fn preferred_mirror(mirrors: Vec<Chapter>, preferred: &str) -> Vec<Chapter> {
+pub fn preferred_mirror(
+	mirrors: Vec<(Chapter, Option<f32>)>,
+	preferred: &str,
+) -> Vec<(Chapter, Option<f32>)> {
 	let prefix = format!("{preferred}:");
 	mirrors
 		.into_iter()
-		.filter(|chapter| chapter.key.starts_with(prefix.as_str()))
+		.filter(|(chapter, _)| chapter.key.starts_with(prefix.as_str()))
 		.collect()
 }
 
-pub fn merge_sources(mut priority: Vec<Chapter>, mut other: Vec<Chapter>) -> Vec<Chapter> {
-	let seen: Vec<f32> = priority
-		.iter()
-		.filter_map(|chapter| chapter.chapter_number)
+pub fn merge_sources(
+	priority: Vec<(Chapter, Option<f32>)>,
+	mut other: Vec<(Chapter, Option<f32>)>,
+) -> Vec<Chapter> {
+	let seen: Vec<f32> = priority.iter().filter_map(|(_, key)| *key).collect();
+	other.retain(|(_, key)| key.is_none_or(|number| !seen.contains(&number)));
+	let mut chapters: Vec<Chapter> = priority
+		.into_iter()
+		.chain(other)
+		.map(|(chapter, _)| chapter)
 		.collect();
-	other.retain(|chapter| {
-		chapter
-			.chapter_number
-			.is_none_or(|number| !seen.contains(&number))
-	});
-	priority.append(&mut other);
-	priority.sort_by(|a, b| {
+	chapters.sort_by(|a, b| {
 		let number = |chapter: &Chapter| chapter.chapter_number.unwrap_or_default();
 		number(b).total_cmp(&number(a))
 	});
-	priority
+	chapters
 }
 
 // Mirrors are extra: when their list is slow or fails, the site's own chapters still load.
@@ -276,58 +279,88 @@ mod tests {
 	#[aidoku_test]
 	fn only_the_preferred_mirror_survives() {
 		let mirrors = vec![
-			Chapter {
-				key: "fucknovelpia:2".into(),
-				chapter_number: Some(2.0),
-				..Default::default()
-			},
-			Chapter {
-				key: "novelfire:2".into(),
-				chapter_number: Some(2.0),
-				..Default::default()
-			},
-			Chapter {
-				key: "fucknovelpia:4".into(),
-				chapter_number: Some(4.0),
-				..Default::default()
-			},
+			(
+				Chapter {
+					key: "fucknovelpia:2".into(),
+					chapter_number: Some(2.0),
+					..Default::default()
+				},
+				Some(2.0),
+			),
+			(
+				Chapter {
+					key: "novelfire:2".into(),
+					chapter_number: Some(2.0),
+					..Default::default()
+				},
+				Some(2.0),
+			),
+			(
+				Chapter {
+					key: "fucknovelpia:4".into(),
+					chapter_number: Some(4.0),
+					..Default::default()
+				},
+				Some(4.0),
+			),
 		];
 		let kept = preferred_mirror(mirrors, "fucknovelpia");
 		assert_eq!(kept.len(), 2);
-		assert_eq!(kept[0].key, "fucknovelpia:2");
-		assert_eq!(kept[1].key, "fucknovelpia:4");
+		assert_eq!(kept[0].0.key, "fucknovelpia:2");
+		assert_eq!(kept[1].0.key, "fucknovelpia:4");
 	}
 
 	#[aidoku_test]
 	fn the_other_side_fills_what_the_priority_lacks() {
 		let archive = vec![
-			Chapter {
-				key: "1".into(),
-				chapter_number: Some(1.0),
-				..Default::default()
-			},
-			Chapter {
-				key: "2".into(),
-				chapter_number: Some(2.0),
-				..Default::default()
-			},
+			(
+				Chapter {
+					key: "1".into(),
+					chapter_number: Some(1.0),
+					..Default::default()
+				},
+				Some(1.0),
+			),
+			(
+				Chapter {
+					key: "2".into(),
+					chapter_number: Some(2.0),
+					..Default::default()
+				},
+				Some(2.0),
+			),
 		];
 		let mirror = vec![
-			Chapter {
-				key: "fucknovelpia:2".into(),
-				chapter_number: Some(2.0),
-				..Default::default()
-			},
-			Chapter {
-				key: "fucknovelpia:3".into(),
-				chapter_number: Some(3.0),
-				..Default::default()
-			},
+			(
+				Chapter {
+					key: "fucknovelpia:2".into(),
+					chapter_number: Some(2.0),
+					..Default::default()
+				},
+				Some(2.0),
+			),
+			(
+				Chapter {
+					key: "fucknovelpia:3".into(),
+					chapter_number: Some(3.0),
+					..Default::default()
+				},
+				Some(3.0),
+			),
+			(
+				Chapter {
+					key: "fucknovelpia:4".into(),
+					chapter_number: Some(2.0),
+					..Default::default()
+				},
+				None,
+			),
 		];
 		let merged = merge_sources(archive, mirror);
-		assert_eq!(merged.len(), 3);
+		assert_eq!(merged.len(), 4);
 		assert_eq!(merged[0].key, "fucknovelpia:3");
 		assert_eq!(merged[1].key, "2");
-		assert_eq!(merged[2].key, "1");
+		assert_eq!(merged[2].key, "fucknovelpia:4");
+		assert_eq!(merged[3].key, "1");
 	}
 }
