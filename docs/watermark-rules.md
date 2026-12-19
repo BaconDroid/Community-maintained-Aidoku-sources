@@ -11,8 +11,8 @@ history) lives there, not here.
 ---
 
 The watermark detector for `en.chikari`, `en.novelbuddy` and (on this fork)
-`en.novelarchive`, watermark-only: the three `watermark.rs` copies stay
-byte-identical; `en.chikari` and `en.novelbuddy` also share a byte-identical
+`en.novelarchive`, watermark-only: the three `watermark.rs` and `mtl.rs` copies
+stay byte-identical; `en.chikari` and `en.novelbuddy` also share byte-identical
 `markdown.rs`, while `en.novelarchive` keeps upstream's simpler converter.
 Every rule is stated in this body, the French mirror of issue #63.
 
@@ -722,12 +722,12 @@ four the same way `plain_view()` does.
 ## Status
 
 Implemented in PR #65, merged into `pr/chikari-watermark-v5` as
-`6f2b1938`, both sources: 64 en.chikari tests (9 new; the same suite runs
+`6f2b1938`, both sources: 66 en.chikari tests (9 new; the same suite runs
 71/71 in the dev bank), 240-chapter corpus unchanged (0 false positives,
 0 misses), 9 real chikari/NovelBuddy lines removed surgically;
 fmt/clippy wasm32 `-D warnings`/package/verify green on en.chikari
 **and** en.novelbuddy, whose `watermark.rs` ships byte-identical
-(sha256 `2bd3481d2dcf`, rule 3's ratio with its one-letter slack).
+(sha256 `87e7d1b14a4c`, rule 3's ratio with its one-letter slack).
 `en.novelarchive` takes the same file on this fork; upstream's own copy
 is what the upstream PR carries, so the two differ there by design.
 Sourcery review (4 comments) addressed in `8b172c1b` and `cbba12fe`.
@@ -791,3 +791,8 @@ excluded from `is_frame_mark()` and `is_exotic_mark()`, so rule 4 no longer
 frames two images and drains the space between them - and `14429d8d` - a home
 whose feeds are all failed or emptied by hide-MTL returns the failure instead
 of a blank layout.
+Later corpus additions: `1924907` adds the first 12 chapters of Love Letter
+From The Future from en.chikari and en.novelbuddy (35 files, 777 total), and
+the first 12 chapters of The Beginning After The End from both sources add 24
+files (801 total). The strip leaves every added file unchanged except the
+NovelBuddy prologue, where the stray `eeƖ.c` line is removed as a credit.
