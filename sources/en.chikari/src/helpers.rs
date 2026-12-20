@@ -272,10 +272,7 @@ pub fn manga_from_detail(detail: Detail, content_type: ContentType) -> Manga {
 	let content_rating = if detail.is_nsfw {
 		ContentRating::NSFW
 	} else {
-		detail_rating(
-			false,
-			rated_suggestive(&detail.title, &slug, content_type).ok(),
-		)
+		detail_rating(rated_suggestive(&detail.title, &slug, content_type).ok())
 	};
 	let mut tags = Vec::new();
 	for name in detail.genres.into_iter().map(|g| g.name).chain(
@@ -377,10 +374,7 @@ pub fn rated_suggestive(title: &str, slug: &str, content_type: ContentType) -> R
 
 /// `None` means the lookup failed and establishes nothing, so the rating stays
 /// `Unknown` rather than claiming `Safe`.
-pub fn detail_rating(is_nsfw: bool, suggestive: Option<bool>) -> ContentRating {
-	if is_nsfw {
-		return ContentRating::NSFW;
-	}
+pub fn detail_rating(suggestive: Option<bool>) -> ContentRating {
 	match suggestive {
 		Some(true) => ContentRating::Suggestive,
 		Some(false) => ContentRating::Safe,
