@@ -40,11 +40,15 @@
 		"canExclude": true,
 		"options": [
 			"Ongoing",
-			"Completed"
+			"Completed",
+			"Hiatus",
+			"Cancelled"
 		],
 		"ids": [
 			"ongoing",
-			"completed"
+			"completed",
+			"hiatus",
+			"cancelled"
 		]
 	},
 	{

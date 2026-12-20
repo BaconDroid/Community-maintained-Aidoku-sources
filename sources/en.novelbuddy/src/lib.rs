@@ -16,8 +16,8 @@ mod watermark;
 
 use helpers::{
 	apply_settings, build_search_url, chapter_url_matches, fetch_chapter_list, fetch_multi_status,
-	filter_by_rating, listing_entries, parse_filters, parse_id_from_canonical, request,
-	resolve_slug,
+	filter_by_rating, is_server_status, keeps_status, listing_entries, parse_filters,
+	parse_id_from_canonical, request, resolve_slug,
 };
 use markdown::to_markdown;
 use models::{ChapterDetailData, ListData, TitleDetailData, TrendingData};
@@ -55,7 +55,8 @@ impl Source for NovelBuddy {
 			return Ok(MangaPageResult::default());
 		}
 
-		if all_statuses.len() > 1 {
+		let client_filter = all_statuses.iter().any(|s| !is_server_status(s));
+		if all_statuses.len() > 1 && !client_filter {
 			return fetch_multi_status(
 				&ctx,
 				query.as_deref(),
@@ -66,10 +67,19 @@ impl Source for NovelBuddy {
 			);
 		}
 
-		let status = all_statuses.first().map(|s| s.as_str());
+		let status = if client_filter {
+			None
+		} else {
+			all_statuses.first().map(|s| s.as_str())
+		};
 		let url = build_search_url(&ctx, query.as_deref(), page, status);
 		let data: ListData = request(&url)?;
-		let mut entries: Vec<Manga> = data.items.into_iter().map(Manga::from).collect();
+		let mut entries: Vec<Manga> = data
+			.items
+			.into_iter()
+			.filter(|item| !client_filter || keeps_status(item, all_statuses))
+			.map(Manga::from)
+			.collect();
 		if hide {
 			mtl::retain_manga(&mut entries);
 		}
@@ -140,8 +150,11 @@ impl ListingProvider for NovelBuddy {
 				})
 			}
 			"latest" => {
+				// The API knows only ongoing and completed, and refuses the rest,
+				// so a single one of those goes in the query and keeps the feed
+				// populated instead of emptying it.
 				let status_param = match statuses.as_slice() {
-					[only] => format!("&status={only}"),
+					[only] if is_server_status(only) => format!("&status={only}"),
 					_ => String::new(),
 				};
 				let url = format!(
