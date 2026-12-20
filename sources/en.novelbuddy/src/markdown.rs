@@ -602,7 +602,7 @@ pub fn to_markdown(input: &str) -> String {
 		pieces.push(if pending.contains('<') {
 			html_to_markdown(&pending).trim().into()
 		} else {
-			core::mem::take(&mut pending)
+			plain_text(&pending)
 		});
 		pending.clear();
 	}
@@ -610,7 +610,7 @@ pub fn to_markdown(input: &str) -> String {
 		pieces.push(if pending.contains('<') {
 			html_to_markdown(&pending).trim().into()
 		} else {
-			pending
+			plain_text(&pending)
 		});
 	}
 	pieces.retain(|piece| !piece.is_empty());
