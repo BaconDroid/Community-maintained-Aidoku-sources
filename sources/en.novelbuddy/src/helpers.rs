@@ -292,7 +292,9 @@ const SORT_IDS: &[&str] = &[
 	"chapters",
 ];
 
-pub const STATUS_IDS: &[&str] = &["ongoing", "completed"];
+pub const STATUS_IDS: &[&str] = &["ongoing", "completed", "hiatus", "cancelled"];
+
+const SERVER_STATUS_IDS: &[&str] = &["ongoing", "completed"];
 
 pub struct SearchContext {
 	pub qs: QueryParameters,
@@ -426,6 +428,12 @@ fn has_filter(filters: &[FilterValue], id: &str) -> bool {
 	filters
 		.iter()
 		.any(|filter| matches!(filter, FilterValue::MultiSelect { id: found, .. } if found == id))
+}
+
+pub fn is_server_status(value: &str) -> bool {
+	SERVER_STATUS_IDS
+		.iter()
+		.any(|supported| value.eq_ignore_ascii_case(supported))
 }
 
 fn rating_matches(rating: &str, content_rating: ContentRating) -> bool {
