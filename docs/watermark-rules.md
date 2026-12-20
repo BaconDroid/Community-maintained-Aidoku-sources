@@ -768,13 +768,13 @@ counting loops for their standard primitives (the letter floor stops at
 `MIN_SIDE` instead of walking the whole domain, and `sentence_span` carries
 the quote parity instead of recounting the prefix for every candidate), and
 `fb7333cf` bumps en.chikari to source version 6 and en.novelbuddy to 11 -
-the version Aidoku readers see.
+the versions Aidoku readers saw at that point.
 Upstream PR #960 is not
 touched (stays on `9ebf002d`). `2e8d508d` gives rule 3's ratio its one-letter
 slack (240-chapter corpus unchanged, both known misses closed); `43adae6f`
 puts the same detector on en.novelarchive, so the fork ships one
 `watermark.rs` (`f0745b3255d9e627`) across three sources; `en.chikari` and
-`en.novelbuddy` share one `markdown.rs` (`e0b57a3798a7f092`), while
+`en.novelbuddy` share one `markdown.rs` (`d8174535ac139d8b`), while
 `en.novelarchive` carries upstream's converter (`4f00f94e2122d78d`);
 `0ff0e921` holds `![](...)` spans
 out of the detector, so an image the site serves is never read as a credit and

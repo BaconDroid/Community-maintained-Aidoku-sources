@@ -15,9 +15,9 @@ mod settings;
 mod watermark;
 
 use helpers::{
-	apply_settings, build_search_url, chapter_url_matches, deep_link_slugs, fetch_chapter_list,
-	fetch_multi_status, filter_by_rating, is_server_status, keeps_status, listing_entries,
-	parse_filters, request, resolve_slug, series_path,
+	apply_settings, build_search_url, chapter_url_matches, fetch_chapter_list, fetch_multi_status,
+	filter_by_rating, is_server_status, keeps_status, listing_entries, parse_filters,
+	parse_id_from_canonical, request, resolve_slug,
 };
 use markdown::to_markdown;
 use models::{ChapterDetailData, ListData, TitleDetailData, TrendingData};
@@ -176,15 +176,25 @@ impl ListingProvider for NovelBuddy {
 
 impl DeepLinkHandler for NovelBuddy {
 	fn handle_deep_link(&self, url: String) -> Result<Option<DeepLinkResult>> {
-		let Some(path) = series_path(&url) else {
+		let Some(rest) = url.strip_prefix(BASE_URL) else {
 			return Ok(None);
 		};
-		let (series_slug, chapter_slug) = deep_link_slugs(path);
-		if series_slug.is_empty() {
+		let path = rest.split(['?', '#']).next().unwrap_or_default();
+		let mut segments = path.split('/').filter(|segment| !segment.is_empty());
+		let Some(first) = segments.next() else {
 			return Ok(None);
-		}
-
-		let manga_key = resolve_slug(series_slug)?;
+		};
+		// Canonical links carry the id as `/titles/<id>-<slug>`; the short
+		// `/<slug>` form needs a lookup to learn it.
+		let (manga_key, chapter_slug) = if first == "titles" {
+			let series = segments.next().unwrap_or_default();
+			let Some(key) = parse_id_from_canonical(&format!("/titles/{series}")) else {
+				return Ok(None);
+			};
+			(key, segments.next().unwrap_or_default())
+		} else {
+			(resolve_slug(first)?, segments.next().unwrap_or_default())
+		};
 
 		if !chapter_slug.is_empty() {
 			let chapters = fetch_chapter_list(&manga_key)?;
@@ -317,5 +327,19 @@ mod tests {
 			DeepLinkResult::Manga { key } => assert_eq!(key, "VYPGVZ8z"),
 			_ => panic!("expected Manga deep link"),
 		}
+		let canonical = source
+			.handle_deep_link("https://novelbuddy.me/titles/VYPGVZ8z-shadow-slave".into())
+			.expect("canonical deep link failed")
+			.expect("expected Some(DeepLinkResult)");
+		match canonical {
+			DeepLinkResult::Manga { key } => assert_eq!(key, "VYPGVZ8z"),
+			_ => panic!("expected Manga deep link"),
+		}
+		assert!(
+			source
+				.handle_deep_link("https://chikari.moe/novels/shadow-slave".into())
+				.expect("foreign deep link failed")
+				.is_none()
+		);
 	}
 }

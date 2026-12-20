@@ -157,9 +157,10 @@ impl ListingProvider for Chikari {
 
 impl DeepLinkHandler for Chikari {
 	fn handle_deep_link(&self, url: String) -> Result<Option<DeepLinkResult>> {
-		let Some(path) = helpers::chikari_path(&url) else {
+		let Some(rest) = url.strip_prefix(BASE_URL) else {
 			return Ok(None);
 		};
+		let path = rest.split(['?', '#']).next().unwrap_or_default();
 		let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
 		let (kind, slug, rest) = match parts.as_slice() {
 			[kind @ ("novels" | "series"), slug, rest @ ..] if valid_slug(slug) => {
@@ -240,6 +241,12 @@ mod tests {
 		assert!(
 			Chikari
 				.handle_deep_link("https://chikari.moe/series/shadow-slave/0".into())
+				.unwrap()
+				.is_none()
+		);
+		assert!(
+			Chikari
+				.handle_deep_link("https://www.novelupdates.com/series/shadow-slave/".into())
 				.unwrap()
 				.is_none()
 		);

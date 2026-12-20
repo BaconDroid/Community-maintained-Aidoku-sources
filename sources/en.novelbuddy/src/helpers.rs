@@ -218,15 +218,6 @@ pub fn absolute_url(path_or_url: &str) -> String {
 	}
 }
 
-pub fn series_path(url: &str) -> Option<&str> {
-	let without_fragment = url.split(['?', '#']).next()?;
-	let (_, authority_and_path) = without_fragment.split_once("://")?;
-	let (_, path) = authority_and_path
-		.split_once('/')
-		.unwrap_or((authority_and_path, ""));
-	Some(path)
-}
-
 pub fn parse_iso_date(value: &str) -> Option<i64> {
 	// Fallback: strip fractional seconds and zone, then parse naively as UTC.
 	parse_date(value, "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'")
@@ -509,13 +500,6 @@ pub fn fetch_multi_status(
 		entries,
 		has_next_page: any_has_next,
 	})
-}
-
-pub fn deep_link_slugs(path: &str) -> (&str, &str) {
-	let mut segments = path.split('/').filter(|s| !s.is_empty());
-	let series = segments.next().unwrap_or("");
-	let chapter = segments.next().unwrap_or("");
-	(series, chapter)
 }
 
 pub fn chapter_url_matches(url: &str, chapter_slug: &str) -> bool {

@@ -269,10 +269,11 @@ pub fn manga_from_detail(detail: Detail, content_type: ContentType) -> Manga {
 	let slug = detail.slug;
 	let key = deep_link_manga_key(content_type, &slug);
 	let url = Some(format!("{BASE_URL}{}/{slug}", content_type.web_base()));
-	let content_rating = detail_rating(
-		detail.is_nsfw,
-		rated_suggestive(&detail.title, &slug, content_type).ok(),
-	);
+	let content_rating = if detail.is_nsfw {
+		ContentRating::NSFW
+	} else {
+		detail_rating(rated_suggestive(&detail.title, &slug, content_type).ok())
+	};
 	let mut tags = Vec::new();
 	for name in detail.genres.into_iter().map(|g| g.name).chain(
 		detail
@@ -373,10 +374,7 @@ pub fn rated_suggestive(title: &str, slug: &str, content_type: ContentType) -> R
 
 /// `None` means the lookup failed and establishes nothing, so the rating stays
 /// `Unknown` rather than claiming `Safe`.
-pub fn detail_rating(is_nsfw: bool, suggestive: Option<bool>) -> ContentRating {
-	if is_nsfw {
-		return ContentRating::NSFW;
-	}
+pub fn detail_rating(suggestive: Option<bool>) -> ContentRating {
 	match suggestive {
 		Some(true) => ContentRating::Suggestive,
 		Some(false) => ContentRating::Safe,
@@ -450,15 +448,6 @@ pub fn parse_iso_date(value: &str) -> Option<i64> {
 		let naive = naive.trim_end_matches("+00:00").trim_end_matches('Z');
 		parse_date(naive, "yyyy-MM-ddTHH:mm:ss")
 	})
-}
-
-pub fn chikari_path(url: &str) -> Option<&str> {
-	let without_fragment = url.split(['?', '#']).next()?;
-	let (_, authority_and_path) = without_fragment.split_once("://")?;
-	let (_, path) = authority_and_path
-		.split_once('/')
-		.unwrap_or((authority_and_path, ""));
-	Some(path)
 }
 
 pub fn valid_slug(value: &str) -> bool {
