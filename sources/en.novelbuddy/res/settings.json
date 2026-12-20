@@ -9,15 +9,11 @@
 				"title": "Status",
 				"titles": [
 					"Ongoing",
-					"Completed",
-					"Hiatus",
-					"Cancelled"
+					"Completed"
 				],
 				"values": [
 					"ongoing",
-					"completed",
-					"hiatus",
-					"cancelled"
+					"completed"
 				],
 				"default": [],
 				"refreshes": [
