@@ -768,7 +768,7 @@ counting loops for their standard primitives (the letter floor stops at
 `MIN_SIDE` instead of walking the whole domain, and `sentence_span` carries
 the quote parity instead of recounting the prefix for every candidate), and
 `fb7333cf` bumps en.chikari to source version 6 and en.novelbuddy to 11 -
-the version Aidoku readers see.
+the versions Aidoku readers saw at that point.
 Upstream PR #960 is not
 touched (stays on `9ebf002d`). `2e8d508d` gives rule 3's ratio its one-letter
 slack (240-chapter corpus unchanged, both known misses closed); `43adae6f`
