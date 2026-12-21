@@ -187,8 +187,6 @@ impl DeepLinkHandler for NovelBuddy {
 		let Some(first) = segments.next() else {
 			return Ok(None);
 		};
-		// Canonical links carry the id as `/titles/<id>-<slug>`; the short
-		// `/<slug>` form needs a lookup to learn it.
 		let (manga_key, chapter_slug) = if first == "titles" {
 			let series = segments.next().unwrap_or_default();
 			let Some(key) = parse_id_from_canonical(&format!("/titles/{series}")) else {
