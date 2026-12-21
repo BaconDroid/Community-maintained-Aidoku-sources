@@ -494,7 +494,7 @@ fn html_to_markdown(input: &str) -> String {
 	let protected = protect_literal_angle_brackets(input);
 	let wrapped = ["<div id=\"md-root\">", &protected, "</div>"].concat();
 	let Ok(doc) = Html::parse_fragment_with_url(wrapped, BASE_URL) else {
-		return String::default();
+		return plain_text(input);
 	};
 
 	let mut output = String::default();
@@ -585,6 +585,14 @@ fn plain_text(input: &str) -> String {
 	paragraphs.join("\n\n")
 }
 
+fn push_piece(pending: &str, pieces: &mut Vec<String>) {
+	pieces.push(if pending.contains('<') {
+		html_to_markdown(pending).trim().into()
+	} else {
+		plain_text(pending)
+	});
+}
+
 pub fn to_markdown(input: &str) -> String {
 	if !input.contains('<') {
 		return hide(plain_text(input));
@@ -599,19 +607,11 @@ pub fn to_markdown(input: &str) -> String {
 		if leaves_open(&pending) {
 			continue;
 		}
-		pieces.push(if pending.contains('<') {
-			html_to_markdown(&pending).trim().into()
-		} else {
-			plain_text(&pending)
-		});
+		push_piece(&pending, &mut pieces);
 		pending.clear();
 	}
 	if !pending.is_empty() {
-		pieces.push(if pending.contains('<') {
-			html_to_markdown(&pending).trim().into()
-		} else {
-			plain_text(&pending)
-		});
+		push_piece(&pending, &mut pieces);
 	}
 	pieces.retain(|piece| !piece.is_empty());
 	let text = pieces.join("\n\n");

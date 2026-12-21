@@ -21,7 +21,7 @@ pub fn request<T: DeserializeOwned>(url: &str) -> Result<T> {
 	let response = Request::get(url)?
 		.header("User-Agent", USER_AGENT)
 		.header("Accept", "application/json, text/plain, */*")
-		.header("Referer", "https://novelbuddy.me/")
+		.header("Referer", &format!("{BASE_URL}/"))
 		.header("Origin", BASE_URL)
 		.json_owned::<ApiResponse<T>>()?;
 	if !response.success {
@@ -352,11 +352,7 @@ pub fn parse_filters(filters: Vec<FilterValue>) -> SearchContext {
 				included,
 				excluded,
 			} if id == "genres" => {
-				for genre in &included {
-					if let Some(pos) = excluded_genres.iter().position(|g| g == genre) {
-						excluded_genres.swap_remove(pos);
-					}
-				}
+				excluded_genres.retain(|hidden| !included.contains(hidden));
 				if !included.is_empty() {
 					qs.push("genres", Some(&included.join(",")));
 				}

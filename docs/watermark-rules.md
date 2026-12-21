@@ -16,8 +16,8 @@ stay byte-identical; `en.chikari` and `en.novelbuddy` also share byte-identical
 `markdown.rs`, while `en.novelarchive` keeps upstream's simpler converter.
 Every rule is stated in this body, the French mirror of issue #63.
 
-Three detections carry the pass, in this order: **URL**, **spelled credit**,
-**foreign word**. Each reads a run outward from its own ends and removes it in
+Four detections carry the pass, in this order: **URL**, **spelled credit**,
+**foreign word**, **frame**. Each reads a run outward from its own ends and removes it in
 one span: the rule's own base (the site's sentence, or the marks the run wore
 beside itself), widened on both sides to the pair `pair_of()` finds - the
 pair, the marks and the base leave together. After removing a word or
@@ -774,7 +774,7 @@ touched (stays on `9ebf002d`). `2e8d508d` gives rule 3's ratio its one-letter
 slack (240-chapter corpus unchanged, both known misses closed); `43adae6f`
 puts the same detector on en.novelarchive, so the fork ships one
 `watermark.rs` (`f0745b3255d9e627`) across three sources; `en.chikari` and
-`en.novelbuddy` share one `markdown.rs` (`2d8ecc8f94b6b236`), while
+`en.novelbuddy` share one `markdown.rs` (`21bc46c278c3c36a`), while
 `en.novelarchive` carries upstream's converter (`4f00f94e2122d78d`);
 `0ff0e921` holds `![](...)` spans
 out of the detector, so an image the site serves is never read as a credit and
