@@ -77,13 +77,9 @@ pub fn deep_link_manga_key(content_type: ContentType, slug: &str) -> String {
 	}
 }
 
-pub fn is_typed_series_key(key: &str) -> bool {
-	key.starts_with(SERIES_KEY_PREFIX)
-}
-
 pub fn decode_manga_key<'a>(key: &'a str, url: Option<&str>) -> (ContentType, &'a str) {
-	if is_typed_series_key(key) {
-		return (ContentType::Series, &key[SERIES_KEY_PREFIX.len()..]);
+	if let Some(slug) = key.strip_prefix(SERIES_KEY_PREFIX) {
+		return (ContentType::Series, slug);
 	}
 	let content_type = url.map_or(ContentType::Novel, ContentType::from_url);
 	(content_type, key)

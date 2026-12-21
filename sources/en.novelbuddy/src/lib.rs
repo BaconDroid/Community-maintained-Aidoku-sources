@@ -179,6 +179,9 @@ impl DeepLinkHandler for NovelBuddy {
 		let Some(rest) = url.strip_prefix(BASE_URL) else {
 			return Ok(None);
 		};
+		if !rest.is_empty() && !rest.starts_with('/') {
+			return Ok(None);
+		}
 		let path = rest.split(['?', '#']).next().unwrap_or_default();
 		let mut segments = path.split('/').filter(|segment| !segment.is_empty());
 		let Some(first) = segments.next() else {
