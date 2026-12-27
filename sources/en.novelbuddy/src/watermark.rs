@@ -495,7 +495,8 @@ fn foreign_word(text: &[char], at: usize) -> Option<(usize, usize)> {
 		let (from, to) = sentence_span(text, at);
 		!(from..=to.min(text.len() - 1)).any(|i| is_sentence_end(text[i]))
 	};
-	((foreign >= MIN_FOREIGN) || ratio || spike).then_some((at, end))
+	let accented = ascii == 0 && !cjk && foreign >= 2 && letters >= 6;
+	((foreign >= MIN_FOREIGN) || ratio || spike || accented).then_some((at, end))
 }
 
 fn english_words_outside(text: &[char], from: usize, to: usize, skip: (usize, usize)) -> usize {
