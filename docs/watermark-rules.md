@@ -530,6 +530,10 @@ name is listed anywhere in the code.
    credits; the sentence-end condition is what keeps a styled letter in
    prose.
 3. `MIN_FOREIGN` (3) foreign letters on their own.
+4. *Accented* - a word with no ASCII letter, at least six letters and at
+   least two letters outside the prose blocks, not pure CJK. This reads
+   obfuscated site names whose accented letters sit in the prose blocks
+   (`ŔÃNȎBËś` -> `ranobes`).
 
 The spike is the only reading a 1-2 foreign letter word can match, and
 it needs no sentence end: `The chapt𝒆r ended before dawn.` keeps the
@@ -773,7 +777,7 @@ Upstream PR #960 is not
 touched (stays on `9ebf002d`). `2e8d508d` gives rule 3's ratio its one-letter
 slack (240-chapter corpus unchanged, both known misses closed); `43adae6f`
 puts the same detector on en.novelarchive, so the fork ships one
-`watermark.rs` (`f0745b3255d9e627`) across three sources; `en.chikari` and
+`watermark.rs` (`99f3fdfce9acfd8d`) across three sources; `en.chikari` and
 `en.novelbuddy` share one `markdown.rs` (`21bc46c278c3c36a`), while
 `en.novelarchive` carries upstream's converter (`4f00f94e2122d78d`);
 `0ff0e921` holds `![](...)` spans
