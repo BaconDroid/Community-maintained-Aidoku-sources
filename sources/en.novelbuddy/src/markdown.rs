@@ -452,6 +452,12 @@ fn markup_tag_end(input: &str, start: usize) -> Option<usize> {
 	if !MARKUP_TAGS.contains(&name.as_str()) {
 		return None;
 	}
+	// A tag carries no bare words after its name: without this, prose like
+	// `<S Rank>` or `<I see>` is read as the `s`/`i` tags.
+	let rest = input[index..index + input[index..].find('>')?].trim();
+	if !(rest.is_empty() || rest == "/" || rest.contains('=')) {
+		return None;
+	}
 	let mut quote = 0u8;
 	while let Some(&byte) = bytes.get(index) {
 		if quote != 0 {
@@ -525,29 +531,23 @@ fn blocks(text: &str) -> Vec<String> {
 
 fn leaves_open(block: &str) -> bool {
 	let mut depth = 0i32;
-	let mut rest = block;
-	while let Some(index) = rest.find('<') {
-		let after = &rest[index + 1..];
-		let end = after.find('>').unwrap_or(after.len());
-		let body = &after[..end];
-		if let Some(rest_of_tag) = body.strip_prefix('/') {
-			if rest_of_tag
-				.chars()
-				.next()
-				.is_some_and(|c| c.is_ascii_alphabetic())
-			{
-				depth = (depth - 1).max(0);
-			}
-		} else if !body.ends_with('/')
-			&& body.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
-		{
-			let length = body.chars().take_while(|c| c.is_alphanumeric()).count();
-			let name = &body[..length];
-			if !VOID_TAGS.contains(&name) {
-				depth += 1;
-			}
+	for (start, _) in block.match_indices('<') {
+		let Some(end) = markup_tag_end(block, start) else {
+			continue;
+		};
+		let tag = &block[start + 1..end - 1];
+		if tag.starts_with('/') {
+			depth = (depth - 1).max(0);
+			continue;
 		}
-		rest = after;
+		let name = tag
+			.split(|c: char| !c.is_ascii_alphanumeric())
+			.next()
+			.unwrap_or_default()
+			.to_ascii_lowercase();
+		if !tag.ends_with('/') && !VOID_TAGS.contains(&name.as_str()) {
+			depth += 1;
+		}
 	}
 	depth > 0
 }
@@ -586,11 +586,16 @@ fn plain_text(input: &str) -> String {
 }
 
 fn push_piece(pending: &str, pieces: &mut Vec<String>) {
-	pieces.push(if pending.contains('<') {
-		html_to_markdown(pending).trim().into()
-	} else {
-		plain_text(pending)
-	});
+	pieces.push(
+		if pending
+			.match_indices('<')
+			.any(|(index, _)| markup_tag_end(pending, index).is_some())
+		{
+			html_to_markdown(pending).trim().into()
+		} else {
+			plain_text(pending)
+		},
+	);
 }
 
 pub fn to_markdown(input: &str) -> String {
@@ -628,4 +633,34 @@ fn hide(text: String) -> String {
 		.filter(|block| !block.is_empty())
 		.collect::<Vec<String>>()
 		.join("\n\n")
+}
+
+#[cfg(test)]
+mod tests {
+	use super::to_markdown;
+	use aidoku_test::aidoku_test;
+
+	#[aidoku_test]
+	fn prose_angle_brackets_keep_their_paragraphs() {
+		assert_eq!(
+			to_markdown("A.\n\n<Skill Window>\n\nC.\n\nD."),
+			"A.\n\n\\<Skill Window\\>\n\nC.\n\nD."
+		);
+		assert_eq!(
+			to_markdown("A.\n<Skill Window>\nC."),
+			"A.\n\n\\<Skill Window\\>\n\nC."
+		);
+	}
+
+	#[aidoku_test]
+	fn prose_angle_brackets_are_not_lost_as_tags() {
+		assert_eq!(to_markdown("<S Rank>"), "\\<S Rank\\>");
+		assert_eq!(to_markdown("<A Class Hunter>"), "\\<A Class Hunter\\>");
+		assert_eq!(to_markdown("<I see>"), "\\<I see\\>");
+	}
+
+	#[aidoku_test]
+	fn unknown_closing_tags_do_not_close_a_known_one() {
+		assert_eq!(to_markdown("<p>a </Foo> b"), "a \\<\\/Foo\\> b");
+	}
 }
