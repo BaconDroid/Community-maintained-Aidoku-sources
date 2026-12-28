@@ -15,93 +15,14 @@ use crate::{BASE_URL, settings, watermark};
 // Names the parser is allowed to read as markup. Any other `<` opens prose: the
 // parser would take `<Maddened Enlightenment>` for a tag with an attribute and
 // the words would be gone before conversion starts, so they are escaped first.
-const MARKUP_TAGS: &[&str] = &[
-	"a",
-	"abbr",
-	"address",
-	"article",
-	"aside",
-	"b",
-	"blockquote",
-	"body",
-	"br",
-	"caption",
-	"center",
-	"cite",
-	"code",
-	"col",
-	"colgroup",
-	"dd",
-	"del",
-	"details",
-	"dialog",
-	"div",
-	"dl",
-	"dt",
-	"em",
-	"fieldset",
-	"figcaption",
-	"figure",
-	"font",
-	"footer",
-	"form",
-	"h1",
-	"h2",
-	"h3",
-	"h4",
-	"h5",
-	"h6",
-	"header",
-	"hgroup",
-	"hr",
-	"html",
-	"i",
-	"img",
-	"ins",
-	"kbd",
-	"li",
-	"main",
-	"mark",
-	"menu",
-	"nav",
-	"ol",
-	"p",
-	"pre",
-	"q",
-	"rp",
-	"rt",
-	"ruby",
-	"s",
-	"samp",
-	"search",
-	"section",
-	"small",
-	"span",
-	"strike",
-	"strong",
-	"sub",
-	"summary",
-	"sup",
-	"table",
-	"tbody",
-	"td",
-	"tfoot",
-	"th",
-	"thead",
-	"time",
-	"tr",
-	"tt",
-	"u",
-	"ul",
-	"var",
-	"wbr",
-];
+const MARKUP_TAGS: &str = "a abbr address article aside b blockquote body br caption center cite code col colgroup dd del details dialog div dl dt em fieldset figcaption figure font footer form h1 h2 h3 h4 h5 h6 header hgroup hr html i img ins kbd li main mark menu nav ol p pre q rp rt ruby s samp search section small span strike strong sub summary sup table tbody td tfoot th thead time tr tt u ul var wbr";
 
 // Tags that close themselves, so they never keep a block open.
-const VOID_TAGS: &[&str] = &[
-	"br", "img", "hr", "input", "meta", "link", "source", "track", "wbr", "col", "area", "embed",
-	"param", "base",
-];
+const VOID_TAGS: &str = "br img hr input meta link source track wbr col area embed param base";
+
+fn listed(list: &str, name: &str) -> bool {
+	list.split_whitespace().any(|tag| tag == name)
+}
 
 fn join_lines(text: &str) -> String {
 	text.lines()
@@ -449,7 +370,7 @@ fn markup_tag_end(input: &str, start: usize) -> Option<usize> {
 		return None;
 	}
 	let name = input[name_start..index].to_ascii_lowercase();
-	if !MARKUP_TAGS.contains(&name.as_str()) {
+	if !listed(MARKUP_TAGS, &name) {
 		return None;
 	}
 	// A tag carries no bare words after its name: without this, prose like
@@ -545,7 +466,7 @@ fn leaves_open(block: &str) -> bool {
 			.next()
 			.unwrap_or_default()
 			.to_ascii_lowercase();
-		if !tag.ends_with('/') && !VOID_TAGS.contains(&name.as_str()) {
+		if !tag.ends_with('/') && !listed(VOID_TAGS, &name) {
 			depth += 1;
 		}
 	}
