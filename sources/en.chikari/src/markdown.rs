@@ -5,7 +5,6 @@
 
 use aidoku::{
 	alloc::{String, Vec},
-	helpers::string::PlainText,
 	imports::html::{Element, Html, Kind},
 };
 use core::fmt::Write as _;
@@ -27,9 +26,28 @@ fn listed(list: &str, name: &str) -> bool {
 fn join_lines(text: &str) -> String {
 	text.lines()
 		.filter(|line| !line.is_empty())
-		.map(|line| line.escape_markdown())
+		.map(escape_line)
 		.collect::<Vec<String>>()
 		.join("  \n")
+}
+
+fn escape_line(line: &str) -> String {
+	let mut out = String::new();
+	for c in line.chars() {
+		let block = (out.is_empty() && matches!(c, '#' | '-' | '+' | '='))
+			|| (matches!(c, '.' | ')')
+				&& !out.is_empty()
+				&& out.bytes().all(|b| b.is_ascii_digit()));
+		if block
+			|| matches!(
+				c,
+				'\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '&' | '~' | '|' | '/'
+			) {
+			out.push('\\');
+		}
+		out.push(c);
+	}
+	out
 }
 
 fn longest_backtick_run(text: &str) -> usize {
@@ -475,37 +493,14 @@ fn leaves_open(block: &str) -> bool {
 
 fn plain_text(input: &str) -> String {
 	let mut paragraphs: Vec<String> = Vec::new();
-	let mut line = String::new();
 	for part in input.split('\n') {
-		for c in part.chars() {
-			if c.is_whitespace() {
-				if !line.is_empty() {
-					line.push(c);
-				}
-				continue;
-			}
-			let block = (line.is_empty() && matches!(c, '#' | '-' | '+' | '='))
-				|| (matches!(c, '.' | ')')
-					&& !line.is_empty()
-					&& line.bytes().all(|b| b.is_ascii_digit()));
-			if block
-				|| matches!(
-					c,
-					'\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '&' | '~' | '|'
-				) {
-				line.push('\\');
-			}
-			line.push(c);
-		}
-		let trimmed = line.trim_end();
+		let trimmed = part.trim();
 		if !trimmed.is_empty() {
-			paragraphs.push(String::from(trimmed));
+			paragraphs.push(escape_line(trimmed));
 		}
-		line.clear();
 	}
 	paragraphs.join("\n\n")
 }
-
 fn push_piece(pending: &str, pieces: &mut Vec<String>) {
 	pieces.push(
 		if pending
