@@ -137,7 +137,12 @@ fn convert_emphasis(element: &Element, output: &mut String) {
 		Some("s" | "del" | "strike") => "~~",
 		_ => "*",
 	};
-	output.push_str(&anchored(&inner, marker, marker));
+	for (index, line) in inner.split('\n').enumerate() {
+		if index > 0 {
+			output.push('\n');
+		}
+		output.push_str(&anchored(line, marker, marker));
+	}
 }
 
 fn convert_inline_code(element: &Element, output: &mut String) {
