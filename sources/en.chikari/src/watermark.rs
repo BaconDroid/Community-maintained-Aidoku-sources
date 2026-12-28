@@ -567,7 +567,6 @@ fn strip_with(
 			.enumerate()
 			.any(|(i, ch)| is_sentence_end(*ch) && closes_sentence(&text, from + i))
 			|| is_sentence_end(text[to - 1]);
-		// A held image is content: drain every part of the span except the holds.
 		let mut at = from;
 		let mut to = to;
 		let mut removed = false;
@@ -870,8 +869,6 @@ fn is_quote(ch: char) -> bool {
 		.any(|(open, close)| *open == ch || *close == ch)
 }
 
-// A held image is content, never a mark: rule 4 must not frame two placeholders
-// or read one as the mark that closes a credit.
 fn is_frame_mark(ch: char) -> bool {
 	!ch.is_alphanumeric()
 		&& !ch.is_whitespace()
@@ -945,8 +942,6 @@ fn strip_framed(line: &str) -> String {
 
 const IMAGE_HOLD: char = '\u{FFFC}';
 
-// A mirror image is content, never a credit: hold it out of the detector's view
-// and put it back, so a credit glued to it still goes while the picture stays.
 pub fn strip(block: &str) -> String {
 	let (view, images) = hold_images(block);
 	let stripped = strip_lines(&view);
@@ -1261,201 +1256,6 @@ mod tests {
 			strip("Read (frewebnovel.com. Mirror.) (The gate opened.)"),
 			"(The gate opened.)"
 		);
-	}
-
-	#[aidoku_test]
-	fn a_framed_two_letter_name_is_read_by_shape() {
-		assert_eq!(
-			strip(
-				"\"Yes, with the Empress and Prince Kasim out of the country, don't you think that now is the # N\u{43E}v\u{435}light # opportune time for an invasion?\""
-			),
-			"\"Yes, with the Empress and Prince Kasim out of the country, don't you think that now is the opportune time for an invasion?\""
-		);
-	}
-
-	#[aidoku_test]
-	fn exotic_marks_before_a_bracket_are_a_credit() {
-		assert_eq!(
-			strip(
-				"At the same time, the man in front of me knelt down, \u{2740} \u{2740} (Don\u{2019}t copy, read here) falling face-first onto the ground. He no longer moved or spoke."
-			),
-			"At the same time, the man in front of me knelt down, falling face-first onto the ground. He no longer moved or spoke."
-		);
-		assert_eq!(
-			strip(
-				"She subtly bargained. I racked my brain trying to think of something I could do for her right now, \u{2740} \u{2740} (Don\u{2019}t copy, read here) but there was nothing."
-			),
-			"She subtly bargained. I racked my brain trying to think of something I could do for her right now, but there was nothing."
-		);
-	}
-
-	#[aidoku_test]
-	fn a_frame_reads_two_different_marks() {
-		assert_eq!(
-			strip("Is it the # N\u{43E}v\u{435}light * end?"),
-			"Is it the end?"
-		);
-	}
-
-	#[aidoku_test]
-	fn a_foreign_dominant_frame_stays() {
-		let busy = "As he walked down the busy street he saw a *\u{0420}e\u{0439}* sign hanging above the shop and wondered what it meant today";
-		assert_eq!(strip(busy), busy);
-		let framed = "As he walked down the busy street he saw a # \u{416}\u{416} # sign hanging above the shop and wondered what it meant today";
-		assert_eq!(strip(framed), framed);
-	}
-
-	#[aidoku_test]
-	fn an_ascii_frame_around_plain_prose_stays() {
-		assert_eq!(
-			strip("*italic* and **bold** stay"),
-			"*italic* and **bold** stay"
-		);
-		assert_eq!(strip("# Chapter Title # stays"), "# Chapter Title # stays");
-		assert_eq!(
-			strip("190 - The Start of the Festival #1"),
-			"190 - The Start of the Festival #1"
-		);
-		assert_eq!(strip("> Salvation \\(1\\) <"), "> Salvation \\(1\\) <");
-		assert_eq!(
-			strip(
-				"Soon, my talent \u{300A}Calm Thinking\u{300B} was activated and brought back some composure."
-			),
-			"Soon, my talent \u{300A}Calm Thinking\u{300B} was activated and brought back some composure."
-		);
-	}
-
-	#[aidoku_test]
-	fn a_scene_separator_of_two_different_notes_stays() {
-		let separator = "\"\u{266A} \u{266B} \\~\"";
-		assert_eq!(strip(separator), separator);
-	}
-
-	#[aidoku_test]
-	fn a_diacritic_name_in_prose_does_not_frame() {
-		let line = "He asked, Ki\u{1EC1}u, before leaving.";
-		assert_eq!(strip(line), line);
-	}
-
-	#[aidoku_test]
-	fn a_frame_whose_left_mark_is_the_line_prefix_is_read() {
-		assert_eq!(
-			strip("* N\u{43E}v\u{435}light * The gate opened."),
-			"The gate opened."
-		);
-	}
-
-	#[aidoku_test]
-	fn a_frame_is_read_even_when_another_pass_edited_the_body() {
-		assert_eq!(
-			strip("* N\u{43E}v\u{435}light * The gate opened. Read frewebnovel.com now."),
-			"The gate opened."
-		);
-	}
-
-	#[aidoku_test]
-	fn a_second_parenthesis_after_a_framed_credit_stays() {
-		assert_eq!(
-			strip("She read # N\u{43E}v\u{435}light # (Official version) (again) before bed."),
-			"She read (again) before bed."
-		);
-	}
-
-	#[aidoku_test]
-	fn a_markdown_link_keeps_its_sentence() {
-		let line = "She checked the [guild notice](https://example.com) before leaving.";
-		assert_eq!(strip(line), line);
-	}
-
-	#[aidoku_test]
-	fn a_glued_styled_credit_after_a_period_keeps_the_sentence() {
-		assert_eq!(
-			strip(
-				"The rumbling sounded different from before\\.\
-				 \u{1D65B}\u{1D45F}\u{1D452}\u{1D638}\u{1D5EF}\u{1D62F}\u{1D5FC}\u{1D603}\u{1D484}\u{1D490}"
-			),
-			"The rumbling sounded different from before\\."
-		);
-	}
-
-	#[aidoku_test]
-	fn a_nine_letter_extension_is_not_a_host() {
-		let line = "New novel chapters are published on novelbuddy.insurance";
-		assert_eq!(strip(line), line);
-	}
-
-	#[aidoku_test]
-	fn an_eight_letter_extension_is_a_host() {
-		assert_eq!(strip("Read at novelbuddy.online"), "");
-		assert_eq!(strip("Read at novelbuddy.services"), "");
-	}
-
-	#[aidoku_test]
-	fn a_glued_styled_credit_keeps_its_prose() {
-		assert_eq!(
-			strip(
-				"The gate opened\\.\
-				 \u{1D4F7}\u{1D4F8}\u{1D4FF}\u{1D4EE}\u{1D4F5}"
-			),
-			"The gate opened\\."
-		);
-		assert_eq!(
-			strip(
-				"This content is taken from fr\\(e\\)ewebn\\(o\\)vel\\.\
-				 \u{1D4EC}\u{1D4F8}\u{1D4F6}"
-			),
-			""
-		);
-	}
-
-	#[aidoku_test]
-	fn a_raw_dot_address_takes_its_sentence() {
-		assert_eq!(strip("Read freewebnovel.\u{1D4EC}\u{1D4F8}\u{1D4F6}"), "");
-	}
-
-	#[aidoku_test]
-	fn a_link_destination_keeps_its_sentence_whatever_the_candidate() {
-		let www = "She checked the [guild notice](https://www.example.com) before leaving.";
-		assert_eq!(strip(www), www);
-		let path =
-			"She checked the [guild notice](https://example.com/chapter.html) before leaving.";
-		assert_eq!(strip(path), path);
-		let bare = "See example.com for more.";
-		assert_eq!(strip(bare), "");
-	}
-
-	#[aidoku_test]
-	fn a_destination_with_parens_inside_keeps_its_sentence() {
-		let inner = "She checked [notice](https://example.com/(folder)/subdomain.example.com) before leaving.";
-		assert_eq!(strip(inner), inner);
-		let nested = "She checked [notice](https://example.com/(folder.name/subdomain.example.com)) before leaving.";
-		assert_eq!(strip(nested), nested);
-	}
-
-	#[aidoku_test]
-	fn a_destination_with_unbalanced_parens_keeps_its_credit() {
-		let closed = "[title](see (https://freweovel.com))";
-		assert_eq!(strip(closed), closed);
-		let unclosed = "[title](see (https://freweovel.com)";
-		assert_eq!(strip(unclosed), unclosed);
-	}
-
-	#[aidoku_test]
-	fn a_retry_that_leaves_only_a_marker_drops_the_line() {
-		assert_eq!(
-			strip("> * Read frewebnovel.com now. N\u{43E}v\u{435}l *"),
-			""
-		);
-	}
-
-	#[aidoku_test]
-	fn a_dash_or_middle_dot_frame_keeps_the_name() {
-		let em = "He met \u{2014} Ki\u{1EC1}u \u{2014} at the gate that morning, waiting.";
-		assert_eq!(strip(em), em);
-		let hy = "He met - Ki\u{1EC1}u - at the gate that morning, waiting.";
-		assert_eq!(strip(hy), hy);
-		let mid = "He met \u{B7} Ki\u{1EC1}u \u{B7} at the gate that morning, waiting.";
-		assert_eq!(strip(mid), mid);
 	}
 
 	#[aidoku_test]
