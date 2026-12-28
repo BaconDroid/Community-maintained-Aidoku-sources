@@ -778,7 +778,7 @@ touched (stays on `9ebf002d`). `2e8d508d` gives rule 3's ratio its one-letter
 slack (240-chapter corpus unchanged, both known misses closed); `43adae6f`
 puts the same detector on en.novelarchive, so the fork ships one
 `watermark.rs` (`622e88e9df461fd6`) across three sources; `en.chikari` and
-`en.novelbuddy` share one `markdown.rs` (`e147d90b32349dcd`), while
+`en.novelbuddy` share one `markdown.rs` (`a760cfaad4e9fd17`), while
 `en.novelarchive` carries upstream's converter (`4f00f94e2122d78d`);
 `0ff0e921` holds `![](...)` spans
 out of the detector, so an image the site serves is never read as a credit and

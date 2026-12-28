@@ -34,10 +34,11 @@ fn join_lines(text: &str) -> String {
 fn escape_line(line: &str) -> String {
 	let mut out = String::new();
 	for c in line.chars() {
-		let block = (out.is_empty() && matches!(c, '#' | '-' | '+' | '='))
+		let start = out.trim_start();
+		let block = (start.is_empty() && matches!(c, '#' | '-' | '+' | '='))
 			|| (matches!(c, '.' | ')')
-				&& !out.is_empty()
-				&& out.bytes().all(|b| b.is_ascii_digit()));
+				&& !start.is_empty()
+				&& start.bytes().all(|b| b.is_ascii_digit()));
 		if block
 			|| matches!(
 				c,
@@ -583,5 +584,12 @@ mod tests {
 	#[aidoku_test]
 	fn unknown_closing_tags_do_not_close_a_known_one() {
 		assert_eq!(to_markdown("<p>a </Foo> b"), "a \\<\\/Foo\\> b");
+	}
+
+	#[aidoku_test]
+	fn prose_markers_after_indentation_stay_text() {
+		assert_eq!(to_markdown("<p>  - item</p>"), "\\- item");
+		assert_eq!(to_markdown("<p>  # heading</p>"), "\\# heading");
+		assert_eq!(to_markdown("<p>  1. item</p>"), "1\\. item");
 	}
 }
